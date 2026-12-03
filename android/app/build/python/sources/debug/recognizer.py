@@ -32,6 +32,8 @@ MIN_SCORE = 0.34           # floor for a confident match
 MIN_MARGIN = 0.035         # top1 - top2 gap required to call it confident
 GREY_W = 0.55              # weight of the grey art layout against the colour layout
 OCCUPIED = 0.58            # below this the slot is treated as empty
+OK_SCORE = 0.55            # a slot at or above this is a confident card
+LOW_SCORE = 0.45           # between this and OK_SCORE the card is reported, not used
 HUE_GATE = 34.0            # degrees of frame-colour difference allowed
 EXT = ('.webp', '.jpg', '.jpeg', '.png')
 ZONES = ['main', 'side', 'fusion']
@@ -307,18 +309,48 @@ def get_index(sources, w, h):
 
 # ---------------------------------------------------------------- grid detection
 
+def _win_sum(x, w, h):
+    """Sum of every w x h window, from a summed-area table (no scipy on a phone)."""
+    H, W = x.shape
+    c = np.zeros((H + 1, W + 1), np.float64)
+    c[1:, 1:] = x.cumsum(0).cumsum(1)
+    return c[h:H + 1, w:W + 1] - c[0:H - h + 1, w:W + 1] - c[h:H + 1, 0:W - w + 1] + c[0:H - h + 1, 0:W - w + 1]
+
+
+def _max_filter(m, ry, rx):
+    """Separable maximum filter, for when scipy is not installed."""
+    out = m
+    for d in range(1, ry + 1):
+        out = np.maximum(out, np.maximum(np.roll(m, d, 0), np.roll(m, -d, 0)))
+    m2 = out
+    for d in range(1, rx + 1):
+        out = np.maximum(out, np.maximum(np.roll(m2, d, 1), np.roll(m2, -d, 1)))
+    return out
+
+
 def ncc_map(gray, tpl):
-    """Normalised cross-correlation (TM_CCOEFF_NORMED)."""
-    from scipy.ndimage import uniform_filter
-    from scipy.signal import fftconvolve
+    """Normalised cross-correlation (TM_CCOEFF_NORMED), numpy only.
+
+    scipy is not in the app, so the correlation runs on the FFT numpy already has; the window
+    means and variances come from a summed-area table."""
+    th, tw = tpl.shape
+    H, W = gray.shape
+    if th >= H or tw >= W:
+        return np.zeros((H, W), np.float32)
     t = tpl - tpl.mean()
-    tn = float(np.sqrt((t ** 2).sum()))
+    tn = float(np.sqrt((t ** 2).sum())) + 1e-6
     n = float(t.size)
-    s1 = uniform_filter(gray, tpl.shape, mode='constant')
-    s2 = uniform_filter(gray * gray, tpl.shape, mode='constant')
-    var = np.maximum(s2 - s1 * s1, 0) * n
-    num = fftconvolve(gray - s1, t[::-1, ::-1], mode='same')
-    return num / np.maximum(np.sqrt(var) * tn, 1e-6)
+    s1 = _win_sum(gray, tw, th) / n
+    s2 = _win_sum(gray * gray, tw, th) / n
+    var = np.maximum(s2 - s1 * s1, 1e-6) * n
+    fs = (H + th - 1, W + tw - 1)
+    F = np.fft.rfft2(gray, s=fs)
+    G = np.fft.rfft2(t[::-1, ::-1], s=fs)
+    cc = np.fft.irfft2(F * G, s=fs)[th - 1:H, tw - 1:W]
+    num = cc - s1 * n * tpl.mean()
+    out = np.zeros((H, W), np.float32)
+    out[th - 1:H, tw - 1:W] = num / (np.sqrt(var) * tn + 1e-6)
+    return out
 
 
 def sample_templates(folder, w, h, n=6):
@@ -332,7 +364,6 @@ def sample_templates(folder, w, h, n=6):
 
 def find_cells(img, folder, sizes=None):
     """Find card thumbnails by correlating real card faces over the screenshot."""
-    from scipy.ndimage import maximum_filter
     gray = np.asarray(img.convert('L'), np.float32)
     W, H = img.size
     if sizes is None:
@@ -353,7 +384,7 @@ def find_cells(img, folder, sizes=None):
         resp[-(h // 2):, :] = -1
         resp[:, : w // 2] = -1
         resp[:, -(w // 2):] = -1
-        mx = maximum_filter(resp, size=(max(3, int(h * 0.55)), max(3, int(w * 0.55))))
+        mx = _max_filter(resp, max(1, int(h * 0.55) // 2), max(1, int(w * 0.55) // 2))
         peaks = np.argwhere((resp >= 0.5) & (resp >= mx - 1e-6))
         if len(peaks) < 6:
             continue
@@ -525,7 +556,6 @@ def find_row_grid(img, band_top):
     """Second, smaller grid below the main deck (the fusion row). Correlate a few real
     card faces over the band, then keep the horizontal line of peaks that sits on a
     regular pitch. Returns (cells, (w, h)) with absolute coordinates."""
-    from scipy.ndimage import maximum_filter
     W, H = img.size
     band = img.crop((0, band_top, W, H))
     gray = np.asarray(band.convert('L'), np.float32)
@@ -538,7 +568,7 @@ def find_row_grid(img, band_top):
             resp = sc if resp is None else np.maximum(resp, sc)
         if resp is None:
             continue
-        mx = maximum_filter(resp, size=(max(3, int(h * 0.55)), max(3, int(w * 0.55))))
+        mx = _max_filter(resp, max(1, int(h * 0.55) // 2), max(1, int(w * 0.55) // 2))
         peaks = np.argwhere((resp >= 0.52) & (resp >= mx - 1e-6))
         if len(peaks) < 5:
             continue
@@ -765,24 +795,248 @@ def _match_grid(img, cells, index, w, h, zone):
     return out
 
 
+# ---------------------------------------------------------------- lattice detection
+# The frame-colour masks above were tuned on one game's screenshots and fall apart when the
+# thumbnails are small and JPEG-compressed: the card borders are one or two pixels wide, so
+# connected components break them into noise. What survives compression is the grid itself.
+# Cards in a deck screen sit on a regular pitch and every row of them shares the same column
+# edges, so take the pitch from the image's own edge profiles, then let the matcher choose
+# the offset and the cell size by scoring a sample of slots.
+
+SAMPLE = 6          # slots scored while fitting the grid
+OK_SCORE = 0.52     # match score good enough to call the card confident
+LOW_SCORE = 0.40    # below this the slot is treated as empty
+
+
+def _edge_profiles(gray):
+    gx = np.abs(np.diff(gray, axis=1))
+    gx = np.pad(gx, ((0, 0), (1, 0)))
+    gy = np.abs(np.diff(gray, axis=0))
+    gy = np.pad(gy, ((1, 0), (0, 0)))
+    return gx.sum(0), gy.sum(1)
+
+
+def _smooth(p, k=3):
+    if k <= 1:
+        return p
+    ker = np.ones(k, np.float32) / k
+    return np.convolve(p, ker, mode='same')
+
+
+def _period_candidates(prof, lo, hi, topn=3, minpts=6):
+    """Periods whose lattice points land on profile peaks, best first.
+
+    Scored as a z-score, so a period with many aligned peaks beats a long period that
+    happens to hit a couple of bright spots."""
+    prof = np.asarray(prof, np.float32)
+    n = len(prof)
+    mu, sd = float(prof.mean()), float(prof.std()) + 1e-6
+    best = {}
+    for p in range(max(6, lo), hi + 1):
+        if n // p < minpts:
+            break
+        for f in range(p):
+            idx = np.arange(f, n, p)
+            z = (float(prof[idx].mean()) - mu) / (sd / np.sqrt(len(idx)))
+            if p not in best or z > best[p][0]:
+                best[p] = (z, f)
+    return sorted(((z, p, f) for p, (z, f) in best.items()), reverse=True)[:topn]
+
+
+def _boxblur(x, r):
+    k = 2 * r + 1
+    p = np.pad(x, ((r + 1, r), (r + 1, r)), mode='edge')
+    c = p.cumsum(0).cumsum(1)
+    return (c[k:, k:] - c[:-k, k:] - c[k:, :-k] + c[:-k, :-k]) / (k * k)
+
+
+def _autocorr_peaks(gray, lo=18, hi=220, topn=10):
+    """Strongest repeats of the whole picture: a deck grid repeats itself once per card.
+
+    Two dimensions at once is what makes this reliable - the row of thumbnails repeats at a
+    lag that has to be right in both directions at the same time, which the stone wall and
+    the panel borders behind it are not."""
+    h, w = gray.shape
+    hp = gray - _boxblur(gray, 6)
+    hp = hp - hp.mean()
+    F = np.fft.rfft2(hp, s=(2 * h, 2 * w))
+    a = np.fft.irfft2(F * np.conj(F), s=(2 * h, 2 * w))
+    a = a / (abs(a[0, 0]) + 1e-9)
+    hy = min(hi, h - 1)
+    hx = min(hi, w - 1)
+    sub = a[lo:hy, lo:hx]
+    peaks = []
+    for y in range(1, sub.shape[0] - 1):
+        for x in range(1, sub.shape[1] - 1):
+            v = float(sub[y, x])
+            if v <= 0.02:
+                continue
+            if v >= float(sub[y - 1:y + 2, x - 1:x + 2].max()) - 1e-9:
+                peaks.append((v, y + lo, x + lo))
+    peaks.sort(reverse=True)
+    return peaks[:topn]
+
+
+def _col_pitch_candidates(gray, py, topn=6):
+    """Column pitches to try: every repeat of the picture divided down, plus what the column
+    edge profile prefers. A card is wider than tall times about 1.2 to 1.9, and a row pitch
+    holds a card plus the gap under it, which bounds the search."""
+    lo = max(12, int(round(py * 0.20)))
+    hi = max(lo + 2, int(round(py * 0.72)))
+    out = []
+    for v, dy, dx in _autocorr_peaks(gray):
+        for k in (1, 2, 3, 4, 5):
+            c = int(round(dx / float(k)))
+            if lo <= c <= hi and c not in out:
+                out.append(c)
+    V, _ = _edge_profiles(gray)
+    for _, p, _ in _period_candidates(_smooth(V), lo, hi, topn=3, minpts=5):
+        if p not in out:
+            out.append(p)
+    return out[:topn]
+
+
+def _lattice(px, py, x0, y0, w, h, W, H):
+    cells = []
+    y, j = float(y0), 0
+    while y + h <= H + 0.5:
+        x, i = float(x0), 0
+        while x + w <= W + 0.5:
+            if x >= -0.5 and y >= -0.5:
+                cells.append({'x': int(round(x)), 'y': int(round(y)), 'row': j, 'col': i})
+            x += px
+            i += 1
+        y += py
+        j += 1
+    return cells
+
+
+def describe_cells(img, cells, w, h):
+    """Descriptors for a set of slots in one pass. Every crop is described at its own size:
+    art_desc and colour_desc normalise the artwork window, so a small thumbnail and a big
+    one give comparable vectors and the reference index only has to be built once."""
+    n = len(cells)
+    QD = np.zeros((n, AW * AH), np.float32)
+    QC = np.zeros((n, 6 * 6 * 3), np.float32)
+    QH = np.zeros(n, np.float32)
+    W, H = img.size
+    for i, c in enumerate(cells):
+        x = min(max(c['x'], 0), max(0, W - w))
+        y = min(max(c['y'], 0), max(0, H - h))
+        crop = img.crop((x, y, x + w, y + h))
+        QD[i] = art_desc(crop)
+        QC[i] = colour_desc(crop)
+        QH[i] = frame_hue(crop)
+        c['x'], c['y'] = x, y
+    return QD, QC, QH
+
+
+def top_matches(index, QD, QC, QH, topk=5):
+    dh = np.abs(((index.hue[None, :] - QH[:, None] + 180) % 360) - 180)
+    gate = dh <= HUE_GATE
+    colours = np.where(gate, QC @ index.col.T, -9.0)
+    total = GREY_W * (QD @ index.desc.T) + (1.0 - GREY_W) * colours
+    out = []
+    for i in range(total.shape[0]):
+        row = total[i]
+        order = np.argsort(-row)[:max(topk * 3, 15)]
+        cands = [{'pwd': str(index.pwd[j]), 'score': float(row[j]), 'lang': str(index.lang[j])}
+                 for j in order[:topk]]
+        margin = cands[0]['score'] - cands[1]['score'] if len(cands) > 1 else 0.0
+        out.append({'score': cands[0]['score'], 'margin': margin, 'cands': cands})
+    return out
+
+
+def _sample(cells, n=SAMPLE):
+    if len(cells) <= n:
+        return list(cells)
+    step = max(1, len(cells) // n)
+    return list(cells[::step][:n])
+
+
+def _geom_score(img, index, cells, w, h, n=SAMPLE):
+    """How much a candidate grid looks like a deck screen: the share of sampled slots that
+    match a real card well. A mean is too forgiving here, because a wrong grid still finds
+    something to match; the fraction of good slots separates the real grid clearly."""
+    probe = _sample(cells, n)
+    if not probe:
+        return -1.0
+    QD, QC, QH = describe_cells(img, probe, w, h)
+    sc = [r['score'] for r in top_matches(index, QD, QC, QH, topk=2)]
+    good = float(np.mean([s >= 0.47 for s in sc]))
+    strong = float(np.mean([s >= 0.58 for s in sc]))
+    return strong + 0.5 * good + 0.05 * min(1.0, len(cells) / 20.0)
+
+
+def match_cells(img, cells, index, w, h, span=2, topk=5):
+    """Score every slot in one pass, with a small per-slot offset search.
+
+    The crop has to sit on the card: a pixel or two either way moves the artwork window and
+    drops the score, so each slot is described at five offsets and keeps the best. The old
+    version tried forty-nine offsets per card and re-scored the index every time, which is
+    what made a phone take over a minute.
+    """
+    W, H = img.size
+    offsets = [(0, 0), (-span, 0), (span, 0), (0, -span), (0, span),
+               (-span, -span), (span, span), (-span, span), (span, -span)]
+    sub = index.desc[::3]
+    subc = index.col[::3]
+
+    def describe(x, y):
+        crop = img.crop((x, y, x + w, y + h))
+        return art_desc(crop), colour_desc(crop), frame_hue(crop)
+
+    chosen = []
+    for c in cells:
+        best = None
+        for dx, dy in offsets:
+            x, y = c['x'] + dx, c['y'] + dy
+            if x < 0 or y < 0 or x + w > W or y + h > H:
+                continue
+            qd, qc, _ = describe(x, y)
+            sc = float((GREY_W * (sub @ qd) + (1.0 - GREY_W) * (subc @ qc)).max())
+            if best is None or sc > best[0]:
+                best = (sc, dx, dy)
+        if best is None:
+            chosen.append((0, 0))
+        else:
+            chosen.append((best[1], best[2]))
+
+    QD = np.zeros((len(cells), AW * AH), np.float32)
+    QC = np.zeros((len(cells), 6 * 6 * 3), np.float32)
+    QH = np.zeros(len(cells), np.float32)
+    for i, (c, (dx, dy)) in enumerate(zip(cells, chosen)):
+        x = min(max(c['x'] + dx, 0), max(0, W - w))
+        y = min(max(c['y'] + dy, 0), max(0, H - h))
+        QD[i], QC[i], QH[i] = describe(x, y)
+        c['x'], c['y'] = x, y
+    return top_matches(index, QD, QC, QH, topk=topk)
+
+
+def classify(score, margin):
+    if score >= OK_SCORE and margin >= MIN_MARGIN:
+        return 'ok'
+    if score >= LOW_SCORE:
+        return 'uncertain'
+    return 'empty'
+
+
 def recognise(img, index):
     W, H = img.size
     cells, geom = find_grid_v2(img)
     if cells:
         w, h = int(round(geom[0])), int(round(geom[1]))
-        out = _match_grid(img, cells, index, w, h, 0)
-        # the fusion deck is a second, smaller grid lower down the same screen
-        # the fusion deck is a second, smaller grid lower down the same screen; its
-        # detection is not reliable enough yet, so it stays off and the report says so
-        if os.environ.get('YDK_FUSION_ROW') == '1':
-            top = int(min(H * 0.98, max(c['y'] for c in cells) + h + 6))
-            fcells, fgeom = find_row_grid(img, top)
-            if fcells:
-                out += _match_grid(img, fcells, index, int(fgeom[0]), int(fgeom[1]), 2)
+        out = []
+        for c, r in zip(cells, match_cells(img, cells, index, w, h)):
+            out.append({'row': c['row'], 'col': c['col'], 'x': c['x'], 'y': c['y'], 'w': w, 'h': h,
+                        'status': classify(r['score'], r['margin']), 'score': r['score'],
+                        'margin': r['margin'], 'cands': r['cands'], 'zone': 0})
         keep = [r for r in out if r['status'] != 'empty']
-        if not any(r.get('zone') == 2 for r in out):
-            assign_zones(keep)
+        assign_zones(keep)
+        for r in out:
+            r.setdefault('zone', 0)
         return out, (w, h)
+
     cells, geom = find_cells(img, index.folder)
     calibrated = False
     if not cells:
@@ -797,11 +1051,10 @@ def recognise(img, index):
         w, h = int(round(fw)), int(round(fh))
         idx = get_index(index.specs, w, h)
     out = []
-    for c in cells:
-        r = match_cell(img, c, idx, w, h)
-        r.update({k: c[k] for k in ('row', 'col')})
-        r['x'], r['y'], r['w'], r['h'] = c['x'], c['y'], w, h
-        out.append(r)
+    for c, r in zip(cells, match_cells(img, cells, idx, w, h)):
+        out.append({'row': c['row'], 'col': c['col'], 'x': c['x'], 'y': c['y'], 'w': w, 'h': h,
+                    'status': classify(r['score'], r['margin']), 'score': r['score'],
+                    'margin': r['margin'], 'cands': r['cands'], 'zone': 0})
     keep = [r for r in out if r['status'] != 'empty']
     assign_zones(keep)
     for r in out:

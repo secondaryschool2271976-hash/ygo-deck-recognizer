@@ -11,7 +11,49 @@ import android.util.Base64;
 /** One call to the Gemini API: send the deck screenshot, get back the deck listing as text. */
 public class Gemini {
 
-    public static String ask(String apiKey, String model, byte[] image) throws Exception {
+    /** Told each time a busy server makes us wait, so the screen can say so. */
+    public interface Status {
+        void onRetry(int attempt, String model);
+    }
+
+    /** A failure worth trying again: the server is busy, not the request wrong. */
+    static class Retryable extends Exception {
+        Retryable(String message) {
+            super(message);
+        }
+    }
+
+    private static final int[] BACKOFF_MS = {4000, 12000};
+
+    /**
+     * Ask Gemini, waiting out a busy server: two more tries on the same model, then the same
+     * on the other model from the picker. A 503 or a 429 means the model is overloaded right
+     * now, which is exactly the case worth retrying; a 400 or 404 means the request or the
+     * model name is wrong and retrying would only waste the user's time.
+     */
+    public static String ask(String apiKey, String model, byte[] image, Status status) throws Exception {
+        String other = "gemini-3-flash-preview".equals(model) ? "gemini-3.8-flash" : "gemini-3-flash-preview";
+        String[] models = {model, other};
+        Exception last = null;
+        for (int m = 0; m < models.length; m++) {
+            for (int attempt = 0; attempt < BACKOFF_MS.length + 1; attempt++) {
+                try {
+                    return call(apiKey, models[m], image);
+                } catch (Retryable e) {
+                    last = e;
+                    if (status != null) {
+                        status.onRetry(attempt + 1, models[m]);
+                    }
+                    if (attempt < BACKOFF_MS.length) {
+                        Thread.sleep(BACKOFF_MS[attempt]);
+                    }
+                }
+            }
+        }
+        throw last == null ? new Exception("no answer") : last;
+    }
+
+    private static String call(String apiKey, String model, byte[] image) throws Exception {
         String endpoint = "https://generativelanguage.googleapis.com/v1beta/models/"
                 + model + ":generateContent";
         String b64 = Base64.encodeToString(image, Base64.NO_WRAP);
@@ -36,7 +78,12 @@ public class Gemini {
         try (OutputStream os = c.getOutputStream()) {
             os.write(body.getBytes(StandardCharsets.UTF_8));
         }
-        int code = c.getResponseCode();
+        int code;
+        try {
+            code = c.getResponseCode();
+        } catch (java.io.IOException e) {
+            throw new Retryable(e.toString());
+        }
         StringBuilder sb = new StringBuilder();
         try (BufferedReader r = new BufferedReader(new InputStreamReader(
                 code >= 400 ? c.getErrorStream() : c.getInputStream(), StandardCharsets.UTF_8))) {
@@ -46,6 +93,9 @@ public class Gemini {
             }
         }
         String text = sb.toString();
+        if (code == 503 || code == 429 || code == 500 || code == 502 || code == 504) {
+            throw new Retryable("HTTP " + code + ": " + shorten(text));
+        }
         if (code >= 400) {
             throw new Exception("HTTP " + code + ": " + shorten(text));
         }

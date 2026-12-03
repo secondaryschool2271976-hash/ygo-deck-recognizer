@@ -41,6 +41,7 @@ public class MainActivity extends AppCompatActivity {
     private final Handler ui = new Handler(Looper.getMainLooper());
 
     private TextView status;
+    private TextView diag;
     private TextView results;
     private TextView aiStatus;
     private ProgressBar spinner;
@@ -59,6 +60,7 @@ public class MainActivity extends AppCompatActivity {
         setContentView(R.layout.activity_main);
 
         status = findViewById(R.id.status);
+        diag = findViewById(R.id.diag);
         results = findViewById(R.id.results);
         aiStatus = findViewById(R.id.ai);
         spinner = findViewById(R.id.spinner);
@@ -153,7 +155,8 @@ public class MainActivity extends AppCompatActivity {
                     off += n;
                 }
             }
-            String answer = Gemini.ask(key, model, bytes);
+            String answer = Gemini.ask(key, model, bytes, (attempt, used) -> ui.post(() ->
+                    aiStatus.setText("الخدمة مشغولة دلوقتي، بنحاول تاني... (" + attempt + ")")));
             File names = ensureNames();
             String merged = bridge.callAttr("apply_ai_deck", answer, names.getAbsolutePath()).toString();
             JSONObject o = new JSONObject(merged);
@@ -177,9 +180,13 @@ public class MainActivity extends AppCompatActivity {
                 shareButton.setEnabled(true);
             });
         } catch (Throwable t) {
+            final String raw = String.valueOf(t.getMessage());
             ui.post(() -> {
                 setBusy(false, "");
-                aiStatus.setText("AI: " + t.getMessage());
+                aiStatus.setText("الذكاء الاصطناعي مش قادر يرد دلوقتي. جرّب تاني بعد شوية، أو استخدم النتيجة العادية.");
+                if (diag != null) {
+                    diag.setText(diag.getText() + "\nAI: " + raw);
+                }
             });
         }
     }
@@ -304,6 +311,15 @@ public class MainActivity extends AppCompatActivity {
                 int unc = o.optInt("uncertain");
                 int total = conf + unc;
                 status.setText(String.format("الكروت: %d   متأكد: %d   محتاج مراجعة: %d", total, conf, unc));
+                if (diag != null) {
+                    JSONArray cell = o.optJSONArray("cell");
+                    JSONArray img = o.optJSONArray("image");
+                    diag.setText(String.format(
+                            "تشخيص: صورة %sx%s · مقاس الكارت %sx%s · خانات %d · صور مرجعية %d · %.1f ث",
+                            img == null ? "?" : img.optInt(0) + "", img == null ? "?" : img.optInt(1) + "",
+                            cell == null ? "?" : cell.optInt(0) + "", cell == null ? "?" : cell.optInt(1) + "",
+                            o.optInt("cells"), o.optInt("index_size"), o.optDouble("seconds", 0.0)));
+                }
 
                 StringBuilder sb = new StringBuilder();
                 JSONArray cards = o.optJSONArray("cards");

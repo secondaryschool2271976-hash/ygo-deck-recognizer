@@ -2,6 +2,7 @@ R_DEF: Internal format may change without notice
 local
 id ai
 id deckname
+id diag
 id hint
 id pick
 id results
