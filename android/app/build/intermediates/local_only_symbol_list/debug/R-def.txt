@@ -1,0 +1,20 @@
+R_DEF: Internal format may change without notice
+local
+id hint
+id pick
+id results
+id share
+id spinner
+id status
+id title
+layout activity_main
+mipmap ic_launcher
+mipmap ic_launcher_foreground
+string app_name
+string hint
+string pick
+string preparing
+string share
+string working
+style Theme.Deck
+xml file_paths

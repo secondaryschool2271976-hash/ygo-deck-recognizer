@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Deck</string>
+    <string name="hint">صوّر شاشة الديك من اللعبة، أو اختار صورة من المعرض.</string>
+    <string name="pick">اختر صورة الديك</string>
+    <string name="preparing">بجهّز قاعدة الكروت…</string>
+    <string name="share">مشاركة ملف الديك (.ydk)</string>
+    <string name="working">بقرأ الكروت…</string>
+    <style name="Theme.Deck" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="colorPrimary">#0B1030</item>
+        <item name="colorPrimaryDark">#070A1F</item>
+        <item name="colorAccent">#F5B300</item>
+        <item name="android:windowBackground">#0B1030</item>
+    </style>
+</resources>

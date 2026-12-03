@@ -7,15 +7,35 @@ No network, no model: numpy + Pillow (+ scipy). One file, `recognizer.py`.
 
 ## Status
 
-- Slot detection: works. The card grid (main deck, fusion row) is found automatically and
-  handles both the full size screenshot and the half-scale one.
-- Card identity: **not working yet** against the card art pack bundled with the game
-  (`arabic_cards.zip`, `ad_<password>.webp`). On the two test screenshots the best artwork
-  score for a cell is 0.45-0.56 with several cards tied, and an exhaustive sweep of the
-  artwork window tops out at 0.19, where a correct match in this pipeline scores about 0.9.
-  The screenshots show English card faces with a different face layout than the bundled
-  Arabic renders, so the index has to be built from the image set those screenshots actually
-  use. Until that is settled the tool abstains instead of guessing.
+Tested on two screenshots of the game's deck screen, both English faces, indexed against the
+English mini faces from `data/common/mini/` in the game's content pack (733 cards).
+
+- Slot detection: works on both layouts. The card grid is found automatically, and a
+  half-scale screenshot (39x49 thumbnails) is handled as well as the full-size one (80x98).
+- Card identity, full-size screenshot: 42 cells, 41 confident, 1 uncertain. Spot-checked by
+  hand against the screenshot and correct, including the duplicate counts.
+- Card identity, half-scale screenshot: 44 cells, 25 confident, 19 uncertain. At 39x49 the
+  JPEG artifacts eat most of the artwork detail, so the matcher abstains on over half the
+  cells. Row and column labels in that report are unreliable because the lattice clusters
+  badly at that scale.
+- Fusion row: detected, but its matching is switched off (`YDK_FUSION_ROW=1` turns it on).
+  The row finder locks onto inner detail instead of card centres and produced confident
+  matches that were wrong, so by default those cells are left out rather than guessed.
+- Only cards with a confident match go into the deck file. Everything else is listed in the
+  report under `FIX THESE BY HAND`.
+
+## What actually matches
+
+The deck screen draws the small faces from `data/common/mini/<password>.webp` (50x72), not the
+full faces in `data/common/card/`. Build the index from `mini`. The setcode-to-password map is
+`data/common/db/cards.json` in the pack: its `image` field (for example `LON055.bmp`) maps to
+the `password` field, and the face file is named `<password>.webp`.
+
+At 80 px thumbnails, high-pass artwork descriptors score barely above chance. A coarse
+16x16 grey layout plus a 6x6 colour layout of the art window scores 0.6-0.77 for a correct
+match with clear margins, and that is what `recognizer.py` uses. The drawn grid also sits
+about 12 px to the right of the boxes the frame mask finds, so the whole lattice is slid to
+the best-scoring offset before matching.
 
 ## Usage
 

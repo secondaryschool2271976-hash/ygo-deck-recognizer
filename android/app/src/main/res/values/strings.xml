@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Deck</string>
+    <string name="pick">اختر صورة الديك</string>
+    <string name="preparing">بجهّز قاعدة الكروت…</string>
+    <string name="working">بقرأ الكروت…</string>
+    <string name="share">مشاركة ملف الديك (.ydk)</string>
+    <string name="hint">صوّر شاشة الديك من اللعبة، أو اختار صورة من المعرض.</string>
+</resources>

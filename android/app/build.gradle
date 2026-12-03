@@ -1,0 +1,58 @@
+plugins {
+    id 'com.android.application'
+    id 'com.chaquo.python'
+}
+
+android {
+    namespace 'com.deck.recognizer'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.deck.recognizer"
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName "0.1"
+        ndk {
+            // phones only; no emulator x86 build needed
+            abiFilters "arm64-v8a", "armeabi-v7a"
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    // the card pack is read straight from assets at first run
+    androidResources {
+        noCompress 'jpg'
+    }
+}
+
+chaquopy {
+    defaultConfig {
+        // host interpreter used by Chaquopy's pip at build time
+        buildPython "/usr/bin/python3"
+        pip {
+            install "numpy"
+            install "pillow"
+        }
+    }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.6.1'
+    // androidx.core drags in an old kotlin-stdlib-jdk8 that clashes with the bundled stdlib
+    constraints {
+        implementation('org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.8.22')
+        implementation('org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.8.22')
+    }
+}

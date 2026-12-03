@@ -157,7 +157,9 @@ def face_language(path):
     """Which face set an image belongs to: the Arabic renders are named ad_<password>,
     the English (classic) faces use their set-code name such as lob001."""
     stem = os.path.splitext(os.path.basename(path))[0].lower()
-    return 'ar' if stem.startswith('ad_') else 'en'
+    if stem.startswith('ar_') or stem.startswith('ad_'):
+        return 'ar'
+    return 'en'
 
 
 class Index:
