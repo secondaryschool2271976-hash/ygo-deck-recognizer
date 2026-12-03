@@ -18,6 +18,7 @@ Card image folder: files named by the card password, e.g. ad_89631139.webp or 89
 """
 
 import argparse
+import hashlib
 import os
 
 import numpy as np
@@ -114,42 +115,77 @@ def frame_mask(rgb):
 
 
 def components(mask):
+    """Bounding boxes of 8-connected regions.
+
+    scipy is used when it is there. On a phone it is not, and a per-pixel flood fill in Python
+    over a 1080x486 mask takes tens of seconds, so the fallback works on horizontal runs
+    instead: one union-find step per run rather than per pixel.
+    """
     try:
         from scipy import ndimage
         lab, n = ndimage.label(mask)
         boxes = []
-        for i, sl in enumerate(ndimage.find_objects(lab)):
+        for sl in ndimage.find_objects(lab):
             if sl is None:
                 continue
             boxes.append((sl[1].start, sl[0].start, sl[1].stop - sl[1].start, sl[0].stop - sl[0].start))
         return boxes
     except ImportError:
         pass
+    return _components_runs(mask)
+
+
+def _components_runs(mask):
     h, w = mask.shape
-    lab = np.zeros((h, w), np.int32)
-    boxes = []
-    cur = 0
-    ys, xs = np.nonzero(mask)
-    for y0, x0 in zip(ys, xs):
-        if lab[y0, x0]:
-            continue
-        cur += 1
-        stack = [(y0, x0)]
-        lab[y0, x0] = cur
-        miny = maxy = y0
-        minx = maxx = x0
-        while stack:
-            y, x = stack.pop()
-            miny, maxy = min(miny, y), max(maxy, y)
-            minx, maxx = min(minx, x), max(maxx, x)
-            for dy in (-1, 0, 1):
-                for dx in (-1, 0, 1):
-                    ny, nx = y + dy, x + dx
-                    if 0 <= ny < h and 0 <= nx < w and mask[ny, nx] and not lab[ny, nx]:
-                        lab[ny, nx] = cur
-                        stack.append((ny, nx))
-        boxes.append((minx, miny, maxx - minx + 1, maxy - miny + 1))
-    return boxes
+    parent = []
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    runs = []            # (y, x0, x1) inclusive
+    row_runs = []        # per row: list of run ids
+    for y in range(h):
+        row = mask[y]
+        ids = []
+        if row.any():
+            idx = np.flatnonzero(np.diff(np.concatenate(([0], row.view(np.int8), [0]))))
+            starts, ends = idx[0::2], idx[1::2] - 1
+            prev = row_runs[-1] if row_runs else []
+            for x0, x1 in zip(starts, ends):
+                rid = len(runs)
+                runs.append((y, int(x0), int(x1)))
+                parent.append(rid)
+                ids.append(rid)
+                for pid in prev:
+                    py, px0, px1 = runs[pid]
+                    if py == y - 1 and px0 <= x1 and px1 >= x0:
+                        union(pid, rid)
+            row_runs.append(ids)
+        else:
+            row_runs.append(ids)
+    if not runs:
+        return []
+    groups = {}
+    for rid, (y, x0, x1) in enumerate(runs):
+        r = find(rid)
+        g = groups.get(r)
+        if g is None:
+            groups[r] = [x0, y, x1, y]
+        else:
+            if x0 < g[0]:
+                g[0] = x0
+            if x1 > g[2]:
+                g[2] = x1
+            g[3] = y
+    return [(g[0], g[1], g[2] - g[0] + 1, g[3] - g[1] + 1) for g in groups.values()]
 
 
 # ---------------------------------------------------------------- index
@@ -162,12 +198,40 @@ def face_language(path):
     return 'en'
 
 
+CACHE_DIR = ''
+
+
+def _cache_path(cache_dir, sources, cell_w, cell_h):
+    """Where the descriptor table for this face set and cell size lives. Building it means
+    decoding every reference image, which is the slowest step on a phone, so it is worth
+    keeping between runs."""
+    cache_dir = cache_dir or CACHE_DIR
+    if not cache_dir:
+        return ''
+    h = hashlib.sha1()
+    for _, folder in sources:
+        h.update(os.path.abspath(folder).encode())
+        try:
+            for name in sorted(os.listdir(folder)):
+                st = os.stat(os.path.join(folder, name))
+                h.update(name.encode())
+                h.update(str(st.st_size).encode())
+        except OSError:
+            return ''
+    h.update(('%dx%d' % (cell_w, cell_h)).encode())
+    try:
+        os.makedirs(cache_dir, exist_ok=True)
+    except OSError:
+        return ''
+    return os.path.join(cache_dir, 'index_%s.npz' % h.hexdigest()[:16])
+
+
 class Index:
     """Union of every face set given: each reference keeps its password and its language,
     so a screenshot may mix Arabic-faced and English-faced cards and each cell is matched
     against all references at once."""
 
-    def __init__(self, sources, cell_w, cell_h):
+    def __init__(self, sources, cell_w, cell_h, cache_dir=None):
         if isinstance(sources, str):
             sources = [sources]
         self.specs = list(sources)
@@ -179,6 +243,19 @@ class Index:
             self.sources.append((lang or '', folder))
         self.folder = self.sources[0][1]
         self.cell = (cell_w, cell_h)
+        cache = _cache_path(cache_dir, self.sources, cell_w, cell_h)
+        if cache and os.path.exists(cache):
+            try:
+                z = np.load(cache, allow_pickle=False)
+                self.paths = [str(v) for v in z['paths']]
+                self.pwd = z['pwd']
+                self.lang = z['lang']
+                self.desc = z['desc']
+                self.col = z['col']
+                self.hue = z['hue']
+                return
+            except Exception:
+                pass  # a half-written cache is not fatal, just rebuild it
         self.paths, self.pwd, self.desc, self.col, self.hue, self.lang = [], [], [], [], [], []
         for forced_lang, folder in self.sources:
             for f in sorted(os.listdir(folder)):
@@ -202,6 +279,14 @@ class Index:
         self.desc = np.stack(self.desc)
         self.col = np.stack(self.col)
         self.hue = np.array(self.hue)
+        if cache:
+            try:
+                tmp = cache + '.tmp'
+                np.savez(tmp, paths=np.array(self.paths), pwd=self.pwd, lang=self.lang,
+                         desc=self.desc, col=self.col, hue=self.hue)
+                os.replace(tmp + '.npz', cache)
+            except Exception:
+                pass
 
 
 FOLDER_FOR_TEMPLATES = ''
@@ -588,6 +673,84 @@ def align_grid(img, cells, idx, w, h, span=10, step=2):
         c['y'] += dy
     return cells, best[0]
 
+
+
+def _probe_desc(img, x, y, w, h):
+    crop = img.crop((x, y, x + w, y + h))
+    return art_desc(crop), colour_desc(crop), frame_hue(crop)
+
+
+def match_grid_fast(img, cells, index, w, h, coarse=(-2, 0, 2), topk=5):
+    """Match every cell in one pass.
+
+    The per-cell version tried 49 offsets around each slot, which is 49 crops and 49 matrix
+    products per card and dominates the run time on a phone. Here a 3x3 coarse sweep over a
+    quarter of the reference set picks an offset, one pixel of refinement follows, and then
+    every cell is described once at its chosen offset and scored against the whole index in a
+    single matrix product.
+    """
+    W, H = img.size
+    sub = index.desc[::4]
+    subc = index.col[::4]
+
+    def score_at(x, y):
+        if x < 0 or y < 0 or x + w > W or y + h > H:
+            return None
+        qd, qc, _ = _probe_desc(img, x, y, w, h)
+        sc = GREY_W * (sub @ qd) + (1.0 - GREY_W) * (subc @ qc)
+        return float(sc.max()), qd, qc
+
+    chosen = []
+    for c in cells:
+        best = None
+        for dx in coarse:
+            for dy in coarse:
+                r = score_at(c['x'] + dx, c['y'] + dy)
+                if r and (best is None or r[0] > best[0]):
+                    best = (r[0], dx, dy)
+        if best is None:
+            chosen.append((0, 0))
+            continue
+        cx, cy = best[1], best[2]
+        for dx in (cx - 1, cx, cx + 1):
+            for dy in (cy - 1, cy, cy + 1):
+                r = score_at(c['x'] + dx, c['y'] + dy)
+                if r and r[0] > best[0]:
+                    best = (r[0], dx, dy)
+        chosen.append((best[1], best[2]))
+
+    QD = np.zeros((len(cells), index.desc.shape[1]), np.float32)
+    QC = np.zeros((len(cells), index.col.shape[1]), np.float32)
+    QH = np.zeros(len(cells), np.float32)
+    for i, (c, (dx, dy)) in enumerate(zip(cells, chosen)):
+        x = min(max(c['x'] + dx, 0), max(0, W - w))
+        y = min(max(c['y'] + dy, 0), max(0, H - h))
+        qd, qc, qh = _probe_desc(img, x, y, w, h)
+        QD[i], QC[i], QH[i] = qd, qc, qh
+        c['x'], c['y'] = x, y
+
+    dh = np.abs(((index.hue[None, :] - QH[:, None] + 180) % 360) - 180)
+    gate = dh <= HUE_GATE
+    colours = np.where(gate, QC @ index.col.T, -9.0)
+    total = GREY_W * (QD @ index.desc.T) + (1.0 - GREY_W) * colours
+
+    out = []
+    for i, c in enumerate(cells):
+        row = total[i]
+        order = np.argsort(-row)[:max(topk * 3, 15)]
+        cands = [{'pwd': str(index.pwd[j]), 'score': float(row[j]), 'lang': str(index.lang[j])}
+                 for j in order[:topk]]
+        margin = cands[0]['score'] - cands[1]['score'] if len(cands) > 1 else 0.0
+        if cands[0]['score'] < OCCUPIED:
+            status = 'empty'
+        elif cands[0]['score'] >= MIN_SCORE and margin >= MIN_MARGIN:
+            status = 'ok'
+        else:
+            status = 'uncertain'
+        out.append({'row': c['row'], 'col': c['col'], 'x': c['x'], 'y': c['y'],
+                    'w': w, 'h': h, 'status': status, 'score': cands[0]['score'],
+                    'margin': margin, 'cands': cands, 'zone': c.get('zone', 0)})
+    return out
 
 def _match_grid(img, cells, index, w, h, zone):
     idx = get_index(index.specs, w, h)

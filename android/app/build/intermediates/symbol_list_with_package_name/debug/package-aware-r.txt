@@ -706,6 +706,7 @@ id content
 id contentPanel
 id custom
 id customPanel
+id deckname
 id decor_content_parent
 id default_activity_button
 id dialog_button
@@ -899,6 +900,7 @@ string abc_toolbar_collapse_description
 string ai_working
 string androidx_startup
 string app_name
+string deck_name_hint
 string hint
 string pick
 string preparing

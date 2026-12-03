@@ -35,18 +35,29 @@ def _ydk_text(results):
 _INDEX = {}
 
 
-def get_index(cards_dir):
-    """Building the index means decoding every reference face, so keep it for the life of
-    the process: a second recognition is then instant."""
-    if cards_dir not in _INDEX:
-        _INDEX[cards_dir] = R.Index([cards_dir], 80, 100)
-    return _INDEX[cards_dir]
+def get_index(cards_dir, cache_dir='', w=80, h=100):
+    """Building the index means decoding every reference face, which is the slowest step on
+    a phone, so it is kept for the life of the process and also cached on disk: the first
+    recognition on a device pays for it once, every later one loads the table instead."""
+    if cache_dir:
+        R.CACHE_DIR = cache_dir
+    key = (cards_dir, w, h)
+    if key not in _INDEX:
+        _INDEX[key] = R.Index([cards_dir], w, h, cache_dir=cache_dir or None)
+    return _INDEX[key]
 
 
-def run(image_path, cards_dir):
+def run(image_path, cards_dir, cache_dir=''):
+    import time
+    t0 = time.time()
     try:
-        index = get_index(cards_dir)
         img = R.Image.open(image_path).convert('RGB')
+        # look at the grid first so the index is built once, at the size actually on screen
+        peek, geom = R.find_grid_v2(img)
+        if peek and geom:
+            index = get_index(cards_dir, cache_dir, int(geom[0]), int(geom[1]))
+        else:
+            index = get_index(cards_dir, cache_dir)
         results, cell = R.recognise(img, index)
         cards = [r for r in results if r['status'] != 'empty']
         payload = {
@@ -54,6 +65,8 @@ def run(image_path, cards_dir):
             'cell': [int(cell[0]), int(cell[1])],
             'image': [img.size[0], img.size[1]],
             'index_size': int(len(index.pwd)),
+            'cells': len(results),
+            'seconds': round(time.time() - t0, 2),
             'confident': len([r for r in cards if r['status'] == 'ok']),
             'uncertain': len([r for r in cards if r['status'] == 'uncertain']),
             'ydk': _ydk_text(results),

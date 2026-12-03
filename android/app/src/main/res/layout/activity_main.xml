@@ -81,6 +81,18 @@
         android:text="@string/settings"
         android:textSize="14sp" />
 
+    <EditText
+        android:id="@+id/deckname"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:hint="@string/deck_name_hint"
+        android:inputType="text"
+        android:maxLines="1"
+        android:textColor="#E6E9F5"
+        android:textColorHint="#6B739A"
+        android:textSize="15sp" />
+
     <Button
         android:id="@+id/share"
         android:layout_width="match_parent"

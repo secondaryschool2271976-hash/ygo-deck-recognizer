@@ -2,6 +2,7 @@
 <resources>
     <string name="ai_working">\u0628\u0628\u0639\u062a \u0627\u0644\u0643\u0631\u0648\u062a \u0627\u0644\u063a\u0627\u0645\u0636\u0629 \u0644\u0644\u0640 AI</string>
     <string name="app_name">Deck</string>
+    <string name="deck_name_hint">اسم الديك</string>
     <string name="hint">صوّر شاشة الديك من اللعبة، أو اختار صورة من المعرض.</string>
     <string name="pick">اختر صورة الديك</string>
     <string name="preparing">بجهّز قاعدة الكروت…</string>

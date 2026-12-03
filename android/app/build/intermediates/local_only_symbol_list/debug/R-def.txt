@@ -1,6 +1,7 @@
 R_DEF: Internal format may change without notice
 local
 id ai
+id deckname
 id hint
 id pick
 id results
@@ -14,6 +15,7 @@ mipmap ic_launcher
 mipmap ic_launcher_foreground
 string ai_working
 string app_name
+string deck_name_hint
 string hint
 string pick
 string preparing

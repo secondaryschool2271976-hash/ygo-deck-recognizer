@@ -47,6 +47,8 @@ public class MainActivity extends AppCompatActivity {
     private Button shareButton;
     private SharedPreferences prefs;
     private File lastYdk;
+    private String lastYdkText = "";
+    private EditText deckName;
     private File namesFile;
     private boolean pythonReady = false;
     private boolean packReady = false;
@@ -63,6 +65,7 @@ public class MainActivity extends AppCompatActivity {
         shareButton = findViewById(R.id.share);
         Button pick = findViewById(R.id.pick);
         Button settings = findViewById(R.id.settings);
+        deckName = findViewById(R.id.deckname);
         prefs = getSharedPreferences("deck", MODE_PRIVATE);
 
         settings.setOnClickListener(v -> showSettings());
@@ -96,10 +99,21 @@ public class MainActivity extends AppCompatActivity {
                         out.write(buf, 0, n);
                     }
                 }
+                String modeKey = prefs.getString("api_key", "");
+                if (prefs.getBoolean("ai_always", false) && !modeKey.isEmpty()) {
+                    ensurePython();
+                    ui.post(() -> setBusy(true, getString(R.string.ai_working)));
+                    runAi(Python.getInstance().getModule("bridge"), shot, modeKey,
+                            prefs.getString("model", "gemini-3-flash-preview"));
+                    return;
+                }
                 ensurePython();
                 File cards = ensurePack();
                 PyObject bridge = Python.getInstance().getModule("bridge");
-                String json = bridge.callAttr("run", shot.getAbsolutePath(), cards.getAbsolutePath()).toString();
+                File cache = new File(getFilesDir(), "index_cache");
+                cache.mkdirs();
+                String json = bridge.callAttr("run", shot.getAbsolutePath(),
+                        cards.getAbsolutePath(), cache.getAbsolutePath()).toString();
                 showResult(json);
 
                 // AI escalation: only when the offline matcher left cells it is unsure about
@@ -146,11 +160,7 @@ public class MainActivity extends AppCompatActivity {
             if (!o.optBoolean("ok", false)) {
                 throw new Exception(o.optString("error", "AI failed"));
             }
-            File ydk = new File(getCacheDir(), "deck.ydk");
-            try (FileOutputStream out = new FileOutputStream(ydk)) {
-                out.write(o.optString("ydk").getBytes("UTF-8"));
-            }
-            lastYdk = ydk;
+            lastYdkText = o.optString("ydk");
             JSONObject counts = o.optJSONObject("counts");
             int unresolved = o.optJSONArray("unresolved") == null ? 0 : o.optJSONArray("unresolved").length();
             String line = String.format("AI: أساسي %d، إكسترا %d، سايد %d",
@@ -195,21 +205,42 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(32, 16, 32, 0);
+
         final EditText key = new EditText(this);
         key.setHint("Gemini API key");
         key.setText(prefs.getString("api_key", ""));
-        final EditText model = new EditText(this);
-        model.setHint("model");
-        model.setText(prefs.getString("model", "gemini-3-flash-preview"));
         box.addView(key);
-        box.addView(model);
+
+        final String[] models = {"gemini-3-flash-preview", "gemini-3.8-flash"};
+        final String[] labels = {"Flash (أرخص وأسرع)", "Flash الجديد (أقوى، أغلى شوية)"};
+        final android.widget.Spinner picker = new android.widget.Spinner(this);
+        android.widget.ArrayAdapter<String> adapter = new android.widget.ArrayAdapter<>(
+                this, android.R.layout.simple_spinner_dropdown_item, labels);
+        picker.setAdapter(adapter);
+        String saved = prefs.getString("model", models[0]);
+        for (int i = 0; i < models.length; i++) {
+            if (models[i].equals(saved)) {
+                picker.setSelection(i);
+            }
+        }
+        TextView modelLabel = new TextView(this);
+        modelLabel.setText("النموذج");
+        box.addView(modelLabel);
+        box.addView(picker);
+
+        final android.widget.CheckBox always = new android.widget.CheckBox(this);
+        always.setText("استخدم AI دايمًا (أسرع، بيبعت الصورة كاملة)");
+        always.setChecked(prefs.getBoolean("ai_always", false));
+        box.addView(always);
+
         new AlertDialog.Builder(this)
                 .setTitle(getString(R.string.settings))
-                .setMessage("المفتاح بيتخزن على تليفونك بس. الكروت الغامضة هي اللي بتتبعت للـ AI.")
+                .setMessage("المفتاح بيتخزن على تليفونك بس. في وضع الترقية، الكروت الغامضة بس هي اللي بتتبعت للـ AI.")
                 .setView(box)
                 .setPositiveButton("حفظ", (d, w) -> {
                     prefs.edit().putString("api_key", key.getText().toString().trim())
-                            .putString("model", model.getText().toString().trim())
+                            .putString("model", models[picker.getSelectedItemPosition()])
+                            .putBoolean("ai_always", always.isChecked())
                             .apply();
                     Toast.makeText(this, "اتحفظ", Toast.LENGTH_SHORT).show();
                 })
@@ -290,11 +321,7 @@ public class MainActivity extends AppCompatActivity {
                 }
                 results.setText(sb.toString());
 
-                File ydk = new File(getCacheDir(), "deck.ydk");
-                try (FileOutputStream out = new FileOutputStream(ydk)) {
-                    out.write(o.optString("ydk").getBytes("UTF-8"));
-                }
-                lastYdk = ydk;
+                lastYdkText = o.optString("ydk");
                 shareButton.setEnabled(true);
             } catch (Exception e) {
                 status.setText("خطأ في القراءة: " + e);
@@ -310,15 +337,36 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    private static String safeName(String raw) {
+        String name = (raw == null ? "" : raw).trim();
+        name = name.replaceAll("[\\\\/:*?\"<>|\\n\\r\\t]", "_");
+        if (name.isEmpty()) {
+            name = "deck";
+        }
+        return name.length() > 60 ? name.substring(0, 60) : name;
+    }
+
     private void shareDeck() {
-        if (lastYdk == null || !lastYdk.exists()) {
+        if (lastYdkText == null || lastYdkText.isEmpty()) {
+            return;
+        }
+        String name = safeName(deckName == null ? "" : deckName.getText().toString());
+        try {
+            File ydk = new File(getCacheDir(), name + ".ydk");
+            String body = "#deck: " + name + "\n" + lastYdkText;
+            try (FileOutputStream out = new FileOutputStream(ydk)) {
+                out.write(body.getBytes("UTF-8"));
+            }
+            lastYdk = ydk;
+        } catch (Exception e) {
+            status.setText("خطأ في الحفظ: " + e);
             return;
         }
         Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", lastYdk);
         Intent send = new Intent(Intent.ACTION_SEND);
         send.setType("application/octet-stream");
         send.putExtra(Intent.EXTRA_STREAM, uri);
-        send.putExtra(Intent.EXTRA_SUBJECT, "deck.ydk");
+        send.putExtra(Intent.EXTRA_SUBJECT, lastYdk.getName());
         send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         startActivity(Intent.createChooser(send, getString(R.string.share)));
     }

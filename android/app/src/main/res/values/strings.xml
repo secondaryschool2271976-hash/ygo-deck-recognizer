@@ -8,4 +8,5 @@
     <string name="hint">صوّر شاشة الديك من اللعبة، أو اختار صورة من المعرض.</string>
     <string name="settings">\u0625\u0639\u062f\u0627\u062f\u0627\u062a \u0627\u0644\u0630\u0643\u0627\u0621 \u0627\u0644\u0627\u0635\u0637\u0646\u0627\u0639\u064a</string>
     <string name="ai_working">\u0628\u0628\u0639\u062a \u0627\u0644\u0643\u0631\u0648\u062a \u0627\u0644\u063a\u0627\u0645\u0636\u0629 \u0644\u0644\u0640 AI</string>
+    <string name="deck_name_hint">اسم الديك</string>
 </resources>
