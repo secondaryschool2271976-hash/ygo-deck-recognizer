@@ -52,13 +52,15 @@ def run(image_path, cards_dir, cache_dir=''):
     t0 = time.time()
     try:
         img = R.Image.open(image_path).convert('RGB')
-        # look at the grid first so the index is built once, at the size actually on screen
-        peek, geom = R.find_grid_v2(img)
-        if peek and geom:
+        # find the grid first so the index is built once, at the size actually on screen,
+        # and so the detector runs a single time per picture
+        cells, geom = R.find_grid_v3(img)
+        if cells:
             index = get_index(cards_dir, cache_dir, int(geom[0]), int(geom[1]))
+            results, cell = R.recognise(img, index, grid=(cells, geom))
         else:
             index = get_index(cards_dir, cache_dir)
-        results, cell = R.recognise(img, index)
+            results, cell = R.recognise(img, index)
         cards = [r for r in results if r['status'] != 'empty']
         payload = {
             'ok': True,

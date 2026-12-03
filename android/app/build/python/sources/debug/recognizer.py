@@ -202,6 +202,11 @@ def face_language(path):
 
 CACHE_DIR = ''
 
+# Bump this whenever the descriptors or the detector's geometry change: the on-disk index
+# cache is keyed on the face set and the cell size, so without a salt an app update could
+# keep loading a table built by the previous version and quietly score against it.
+INDEX_VERSION = 'v5'
+
 
 def _cache_path(cache_dir, sources, cell_w, cell_h):
     """Where the descriptor table for this face set and cell size lives. Building it means
@@ -220,7 +225,7 @@ def _cache_path(cache_dir, sources, cell_w, cell_h):
                 h.update(str(st.st_size).encode())
         except OSError:
             return ''
-    h.update(('%dx%d' % (cell_w, cell_h)).encode())
+    h.update(('%s|%dx%d' % (INDEX_VERSION, cell_w, cell_h)).encode())
     try:
         os.makedirs(cache_dir, exist_ok=True)
     except OSError:
@@ -281,6 +286,16 @@ class Index:
         self.desc = np.stack(self.desc)
         self.col = np.stack(self.col)
         self.hue = np.array(self.hue)
+        if cache:
+            try:
+                for f in os.listdir(os.path.dirname(cache)):
+                    if f.startswith('index_') and os.path.join(os.path.dirname(cache), f) != cache:
+                        try:
+                            os.remove(os.path.join(os.path.dirname(cache), f))
+                        except OSError:
+                            pass
+            except OSError:
+                pass
         if cache:
             try:
                 tmp = cache + '.tmp'
@@ -1239,9 +1254,12 @@ def classify(score, margin):
     return 'empty'
 
 
-def recognise(img, index):
+def recognise(img, index, grid=None):
     W, H = img.size
-    cells, geom = find_grid_v3(img)
+    if grid is not None:
+        cells, geom = grid
+    else:
+        cells, geom = find_grid_v3(img)
     if cells:
         w, h = int(geom[0]), int(geom[1])
         cells = align_rows(img, cells, index, w, h)

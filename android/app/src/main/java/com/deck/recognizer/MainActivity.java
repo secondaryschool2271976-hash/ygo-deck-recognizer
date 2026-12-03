@@ -314,11 +314,17 @@ public class MainActivity extends AppCompatActivity {
                 if (diag != null) {
                     JSONArray cell = o.optJSONArray("cell");
                     JSONArray img = o.optJSONArray("image");
+                    String ver = "";
+                    try {
+                        ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+                    } catch (Exception ignored) {
+                    }
                     diag.setText(String.format(
-                            "تشخيص: صورة %sx%s · مقاس الكارت %sx%s · خانات %d · صور مرجعية %d · %.1f ث",
+                            "تشخيص: نسخة %s · صورة %sx%s · مقاس الكارت %sx%s · خانات %d · متأكد %d · مراجعة %d · صور مرجعية %d · %.1f ث",
+                            ver,
                             img == null ? "?" : img.optInt(0) + "", img == null ? "?" : img.optInt(1) + "",
                             cell == null ? "?" : cell.optInt(0) + "", cell == null ? "?" : cell.optInt(1) + "",
-                            o.optInt("cells"), o.optInt("index_size"), o.optDouble("seconds", 0.0)));
+                            o.optInt("cells"), conf, unc, o.optInt("index_size"), o.optDouble("seconds", 0.0)));
                 }
 
                 StringBuilder sb = new StringBuilder();
