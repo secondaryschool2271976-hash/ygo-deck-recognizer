@@ -11,11 +11,22 @@ android {
         applicationId "com.deck.recognizer"
         minSdk 24
         targetSdk 34
-        versionCode 1
-        versionName "0.1"
+        versionCode 2
+        versionName "0.1.1"
         ndk {
             // phones only; no emulator x86 build needed
             abiFilters "arm64-v8a", "armeabi-v7a"
+        }
+    }
+
+    signingConfigs {
+        debug {
+            // v1 (JAR) signing matters: some OEM installers refuse a v2-only APK with
+            // "package appears to be invalid"
+            v1SigningEnabled true
+            v2SigningEnabled true
+            enableV3Signing true
+            enableV4Signing true
         }
     }
 
@@ -35,6 +46,14 @@ android {
     androidResources {
         noCompress 'jpg'
     }
+
+    // keep the Python/native libraries extractable: some OEM installers refuse an APK whose
+    // .so files are stored uncompressed inside it ("package appears to be invalid")
+    packaging {
+        jniLibs {
+            useLegacyPackaging true
+        }
+    }
 }
 
 chaquopy {
@@ -46,6 +65,10 @@ chaquopy {
             install "pillow"
         }
     }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
 }
 
 dependencies {

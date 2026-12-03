@@ -1,99 +1,104 @@
 1<?xml version="1.0" encoding="utf-8"?>
 2<manifest xmlns:android="http://schemas.android.com/apk/res/android"
 3    package="com.deck.recognizer"
-4    android:versionCode="1"
-5    android:versionName="0.1" >
+4    android:versionCode="2"
+5    android:versionName="0.1.1" >
 6
 7    <uses-sdk
 8        android:minSdkVersion="24"
 9        android:targetSdkVersion="34" />
 10
-11    <permission
-11-->[androidx.core:core:1.12.0] /home/sandbox/.gradle/caches/transforms-4/5b1d4aa14623aa40afbe91e0eb68b28c/transformed/core-1.12.0/AndroidManifest.xml:22:5-24:47
-12        android:name="com.deck.recognizer.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
-12-->[androidx.core:core:1.12.0] /home/sandbox/.gradle/caches/transforms-4/5b1d4aa14623aa40afbe91e0eb68b28c/transformed/core-1.12.0/AndroidManifest.xml:23:9-81
-13        android:protectionLevel="signature" />
-13-->[androidx.core:core:1.12.0] /home/sandbox/.gradle/caches/transforms-4/5b1d4aa14623aa40afbe91e0eb68b28c/transformed/core-1.12.0/AndroidManifest.xml:24:9-44
-14
-15    <uses-permission android:name="com.deck.recognizer.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" />
-15-->[androidx.core:core:1.12.0] /home/sandbox/.gradle/caches/transforms-4/5b1d4aa14623aa40afbe91e0eb68b28c/transformed/core-1.12.0/AndroidManifest.xml:26:5-97
-15-->[androidx.core:core:1.12.0] /home/sandbox/.gradle/caches/transforms-4/5b1d4aa14623aa40afbe91e0eb68b28c/transformed/core-1.12.0/AndroidManifest.xml:26:22-94
+11    <uses-permission android:name="android.permission.INTERNET" />
+11-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:4:5-67
+11-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:4:22-64
+12
+13    <permission
+13-->[androidx.core:core:1.9.0] /home/sandbox/.gradle/caches/transforms-4/9da341683cd3c7f46c6e485a43d66777/transformed/core-1.9.0/AndroidManifest.xml:22:5-24:47
+14        android:name="com.deck.recognizer.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+14-->[androidx.core:core:1.9.0] /home/sandbox/.gradle/caches/transforms-4/9da341683cd3c7f46c6e485a43d66777/transformed/core-1.9.0/AndroidManifest.xml:23:9-81
+15        android:protectionLevel="signature" />
+15-->[androidx.core:core:1.9.0] /home/sandbox/.gradle/caches/transforms-4/9da341683cd3c7f46c6e485a43d66777/transformed/core-1.9.0/AndroidManifest.xml:24:9-44
 16
-17    <application
-17-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:4:5-31:19
-18        android:allowBackup="true"
-18-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:5:9-35
-19        android:appComponentFactory="androidx.core.app.CoreComponentFactory"
-19-->[androidx.core:core:1.12.0] /home/sandbox/.gradle/caches/transforms-4/5b1d4aa14623aa40afbe91e0eb68b28c/transformed/core-1.12.0/AndroidManifest.xml:28:18-86
-20        android:debuggable="true"
-21        android:extractNativeLibs="false"
-22        android:icon="@mipmap/ic_launcher"
-22-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:6:9-43
-23        android:label="@string/app_name"
+17    <uses-permission android:name="com.deck.recognizer.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" />
+17-->[androidx.core:core:1.9.0] /home/sandbox/.gradle/caches/transforms-4/9da341683cd3c7f46c6e485a43d66777/transformed/core-1.9.0/AndroidManifest.xml:26:5-97
+17-->[androidx.core:core:1.9.0] /home/sandbox/.gradle/caches/transforms-4/9da341683cd3c7f46c6e485a43d66777/transformed/core-1.9.0/AndroidManifest.xml:26:22-94
+18
+19    <application
+19-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:6:5-34:19
+20        android:allowBackup="true"
+20-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:7:9-35
+21        android:appComponentFactory="androidx.core.app.CoreComponentFactory"
+21-->[androidx.core:core:1.9.0] /home/sandbox/.gradle/caches/transforms-4/9da341683cd3c7f46c6e485a43d66777/transformed/core-1.9.0/AndroidManifest.xml:28:18-86
+22        android:debuggable="true"
+23        android:extractNativeLibs="true"
 23-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:8:9-41
-24        android:roundIcon="@mipmap/ic_launcher"
-24-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:7:9-48
-25        android:supportsRtl="true"
-25-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:9:9-35
-26        android:theme="@style/Theme.Deck" >
-26-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:10:9-42
-27        <activity
-27-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:12:9-20:20
-28            android:name="com.deck.recognizer.MainActivity"
-28-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:13:13-41
-29            android:exported="true"
-29-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:14:13-36
-30            android:label="@string/app_name" >
-30-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:15:13-45
-31            <intent-filter>
-31-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:16:13-19:29
-32                <action android:name="android.intent.action.MAIN" />
-32-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:17:17-69
-32-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:17:25-66
-33
-34                <category android:name="android.intent.category.LAUNCHER" />
-34-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:18:17-77
-34-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:18:27-74
-35            </intent-filter>
-36        </activity>
-37
-38        <provider
-39            android:name="androidx.core.content.FileProvider"
-39-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:23:13-62
-40            android:authorities="com.deck.recognizer.fileprovider"
-40-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:24:13-64
-41            android:exported="false"
-41-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:25:13-37
-42            android:grantUriPermissions="true" >
-42-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:26:13-47
-43            <meta-data
-43-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:27:13-29:54
-44                android:name="android.support.FILE_PROVIDER_PATHS"
-44-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:28:17-67
-45                android:resource="@xml/file_paths" />
-45-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:29:17-51
-46        </provider>
-47        <provider
-47-->[androidx.emoji2:emoji2:1.2.0] /home/sandbox/.gradle/caches/transforms-4/68906553e2aec75aba5562ef1875892d/transformed/emoji2-1.2.0/AndroidManifest.xml:24:9-32:20
-48            android:name="androidx.startup.InitializationProvider"
-48-->[androidx.emoji2:emoji2:1.2.0] /home/sandbox/.gradle/caches/transforms-4/68906553e2aec75aba5562ef1875892d/transformed/emoji2-1.2.0/AndroidManifest.xml:25:13-67
-49            android:authorities="com.deck.recognizer.androidx-startup"
-49-->[androidx.emoji2:emoji2:1.2.0] /home/sandbox/.gradle/caches/transforms-4/68906553e2aec75aba5562ef1875892d/transformed/emoji2-1.2.0/AndroidManifest.xml:26:13-68
-50            android:exported="false" >
-50-->[androidx.emoji2:emoji2:1.2.0] /home/sandbox/.gradle/caches/transforms-4/68906553e2aec75aba5562ef1875892d/transformed/emoji2-1.2.0/AndroidManifest.xml:27:13-37
-51            <meta-data
-51-->[androidx.emoji2:emoji2:1.2.0] /home/sandbox/.gradle/caches/transforms-4/68906553e2aec75aba5562ef1875892d/transformed/emoji2-1.2.0/AndroidManifest.xml:29:13-31:52
-52                android:name="androidx.emoji2.text.EmojiCompatInitializer"
-52-->[androidx.emoji2:emoji2:1.2.0] /home/sandbox/.gradle/caches/transforms-4/68906553e2aec75aba5562ef1875892d/transformed/emoji2-1.2.0/AndroidManifest.xml:30:17-75
-53                android:value="androidx.startup" />
-53-->[androidx.emoji2:emoji2:1.2.0] /home/sandbox/.gradle/caches/transforms-4/68906553e2aec75aba5562ef1875892d/transformed/emoji2-1.2.0/AndroidManifest.xml:31:17-49
-54            <meta-data
-54-->[androidx.lifecycle:lifecycle-process:2.4.1] /home/sandbox/.gradle/caches/transforms-4/245447b3da7c43a79fcc8558387ff251/transformed/lifecycle-process-2.4.1/AndroidManifest.xml:31:13-33:52
-55                android:name="androidx.lifecycle.ProcessLifecycleInitializer"
-55-->[androidx.lifecycle:lifecycle-process:2.4.1] /home/sandbox/.gradle/caches/transforms-4/245447b3da7c43a79fcc8558387ff251/transformed/lifecycle-process-2.4.1/AndroidManifest.xml:32:17-78
-56                android:value="androidx.startup" />
-56-->[androidx.lifecycle:lifecycle-process:2.4.1] /home/sandbox/.gradle/caches/transforms-4/245447b3da7c43a79fcc8558387ff251/transformed/lifecycle-process-2.4.1/AndroidManifest.xml:33:17-49
-57        </provider>
-58    </application>
-59
-60</manifest>
+24        android:icon="@mipmap/ic_launcher"
+24-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:9:9-43
+25        android:label="@string/app_name"
+25-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:11:9-41
+26        android:roundIcon="@mipmap/ic_launcher"
+26-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:10:9-48
+27        android:supportsRtl="true"
+27-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:12:9-35
+28        android:theme="@style/Theme.Deck" >
+28-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:13:9-42
+29        <activity
+29-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:15:9-23:20
+30            android:name="com.deck.recognizer.MainActivity"
+30-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:16:13-41
+31            android:exported="true"
+31-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:17:13-36
+32            android:label="@string/app_name" >
+32-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:18:13-45
+33            <intent-filter>
+33-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:19:13-22:29
+34                <action android:name="android.intent.action.MAIN" />
+34-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:20:17-69
+34-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:20:25-66
+35
+36                <category android:name="android.intent.category.LAUNCHER" />
+36-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:21:17-77
+36-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:21:27-74
+37            </intent-filter>
+38        </activity>
+39
+40        <provider
+41            android:name="androidx.core.content.FileProvider"
+41-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:26:13-62
+42            android:authorities="com.deck.recognizer.fileprovider"
+42-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:27:13-64
+43            android:exported="false"
+43-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:28:13-37
+44            android:grantUriPermissions="true" >
+44-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:29:13-47
+45            <meta-data
+45-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:30:13-32:54
+46                android:name="android.support.FILE_PROVIDER_PATHS"
+46-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:31:17-67
+47                android:resource="@xml/file_paths" />
+47-->/downloads/ydk-recognizer/android/app/src/main/AndroidManifest.xml:32:17-51
+48        </provider>
+49        <provider
+49-->[androidx.emoji2:emoji2:1.2.0] /home/sandbox/.gradle/caches/transforms-4/68906553e2aec75aba5562ef1875892d/transformed/emoji2-1.2.0/AndroidManifest.xml:24:9-32:20
+50            android:name="androidx.startup.InitializationProvider"
+50-->[androidx.emoji2:emoji2:1.2.0] /home/sandbox/.gradle/caches/transforms-4/68906553e2aec75aba5562ef1875892d/transformed/emoji2-1.2.0/AndroidManifest.xml:25:13-67
+51            android:authorities="com.deck.recognizer.androidx-startup"
+51-->[androidx.emoji2:emoji2:1.2.0] /home/sandbox/.gradle/caches/transforms-4/68906553e2aec75aba5562ef1875892d/transformed/emoji2-1.2.0/AndroidManifest.xml:26:13-68
+52            android:exported="false" >
+52-->[androidx.emoji2:emoji2:1.2.0] /home/sandbox/.gradle/caches/transforms-4/68906553e2aec75aba5562ef1875892d/transformed/emoji2-1.2.0/AndroidManifest.xml:27:13-37
+53            <meta-data
+53-->[androidx.emoji2:emoji2:1.2.0] /home/sandbox/.gradle/caches/transforms-4/68906553e2aec75aba5562ef1875892d/transformed/emoji2-1.2.0/AndroidManifest.xml:29:13-31:52
+54                android:name="androidx.emoji2.text.EmojiCompatInitializer"
+54-->[androidx.emoji2:emoji2:1.2.0] /home/sandbox/.gradle/caches/transforms-4/68906553e2aec75aba5562ef1875892d/transformed/emoji2-1.2.0/AndroidManifest.xml:30:17-75
+55                android:value="androidx.startup" />
+55-->[androidx.emoji2:emoji2:1.2.0] /home/sandbox/.gradle/caches/transforms-4/68906553e2aec75aba5562ef1875892d/transformed/emoji2-1.2.0/AndroidManifest.xml:31:17-49
+56            <meta-data
+56-->[androidx.lifecycle:lifecycle-process:2.4.1] /home/sandbox/.gradle/caches/transforms-4/245447b3da7c43a79fcc8558387ff251/transformed/lifecycle-process-2.4.1/AndroidManifest.xml:31:13-33:52
+57                android:name="androidx.lifecycle.ProcessLifecycleInitializer"
+57-->[androidx.lifecycle:lifecycle-process:2.4.1] /home/sandbox/.gradle/caches/transforms-4/245447b3da7c43a79fcc8558387ff251/transformed/lifecycle-process-2.4.1/AndroidManifest.xml:32:17-78
+58                android:value="androidx.startup" />
+58-->[androidx.lifecycle:lifecycle-process:2.4.1] /home/sandbox/.gradle/caches/transforms-4/245447b3da7c43a79fcc8558387ff251/transformed/lifecycle-process-2.4.1/AndroidManifest.xml:33:17-49
+59        </provider>
+60    </application>
+61
+62</manifest>

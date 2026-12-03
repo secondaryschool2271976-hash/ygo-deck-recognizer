@@ -1,15 +1,20 @@
 package com.deck.recognizer;
 
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
 import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import androidx.appcompat.app.AlertDialog;
 
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.FileProvider;
@@ -37,9 +42,12 @@ public class MainActivity extends AppCompatActivity {
 
     private TextView status;
     private TextView results;
+    private TextView aiStatus;
     private ProgressBar spinner;
     private Button shareButton;
+    private SharedPreferences prefs;
     private File lastYdk;
+    private File namesFile;
     private boolean pythonReady = false;
     private boolean packReady = false;
 
@@ -50,9 +58,14 @@ public class MainActivity extends AppCompatActivity {
 
         status = findViewById(R.id.status);
         results = findViewById(R.id.results);
+        aiStatus = findViewById(R.id.ai);
         spinner = findViewById(R.id.spinner);
         shareButton = findViewById(R.id.share);
         Button pick = findViewById(R.id.pick);
+        Button settings = findViewById(R.id.settings);
+        prefs = getSharedPreferences("deck", MODE_PRIVATE);
+
+        settings.setOnClickListener(v -> showSettings());
 
         pick.setOnClickListener(v -> {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -88,10 +101,120 @@ public class MainActivity extends AppCompatActivity {
                 PyObject bridge = Python.getInstance().getModule("bridge");
                 String json = bridge.callAttr("run", shot.getAbsolutePath(), cards.getAbsolutePath()).toString();
                 showResult(json);
+
+                // AI escalation: only when the offline matcher left cells it is unsure about
+                String key = prefs.getString("api_key", "");
+                String model = prefs.getString("model", "gemini-3-flash-preview");
+                int uncertain = 0;
+                try {
+                    uncertain = new JSONObject(json).optInt("uncertain", 0);
+                } catch (Exception ignored) {
+                }
+                if (!key.isEmpty() && uncertain > 0) {
+                    runAi(bridge, shot, key, model);
+                } else if (uncertain > 0) {
+                    final int left = uncertain;
+                    ui.post(() -> aiStatus.setText("فيه " + left + " كارت مش واضح. ضيف مفتاح Gemini من الإعدادات وهيعرفهم."));
+                }
             } catch (Throwable t) {
                 showError(t.toString());
             }
         });
+    }
+
+    private void runAi(PyObject bridge, File shot, String key, String model) {
+        ui.post(() -> {
+            setBusy(true, getString(R.string.ai_working));
+            aiStatus.setText("");
+        });
+        try {
+            byte[] bytes = new byte[(int) shot.length()];
+            try (InputStream in = new java.io.FileInputStream(shot)) {
+                int off = 0;
+                while (off < bytes.length) {
+                    int n = in.read(bytes, off, bytes.length - off);
+                    if (n < 0) {
+                        break;
+                    }
+                    off += n;
+                }
+            }
+            String answer = Gemini.ask(key, model, bytes);
+            File names = ensureNames();
+            String merged = bridge.callAttr("apply_ai_deck", answer, names.getAbsolutePath()).toString();
+            JSONObject o = new JSONObject(merged);
+            if (!o.optBoolean("ok", false)) {
+                throw new Exception(o.optString("error", "AI failed"));
+            }
+            File ydk = new File(getCacheDir(), "deck.ydk");
+            try (FileOutputStream out = new FileOutputStream(ydk)) {
+                out.write(o.optString("ydk").getBytes("UTF-8"));
+            }
+            lastYdk = ydk;
+            JSONObject counts = o.optJSONObject("counts");
+            int unresolved = o.optJSONArray("unresolved") == null ? 0 : o.optJSONArray("unresolved").length();
+            String line = String.format("AI: أساسي %d، إكسترا %d، سايد %d",
+                    counts == null ? 0 : counts.optInt("main"),
+                    counts == null ? 0 : counts.optInt("fusion"),
+                    counts == null ? 0 : counts.optInt("side"));
+            if (unresolved > 0) {
+                line += "   (" + unresolved + " كارت لسه مش معروف)";
+            }
+            final String shown = line;
+            ui.post(() -> {
+                setBusy(false, "");
+                aiStatus.setText(shown);
+                shareButton.setEnabled(true);
+            });
+        } catch (Throwable t) {
+            ui.post(() -> {
+                setBusy(false, "");
+                aiStatus.setText("AI: " + t.getMessage());
+            });
+        }
+    }
+
+    private File ensureNames() throws Exception {
+        if (namesFile != null && namesFile.exists()) {
+            return namesFile;
+        }
+        File out = new File(getFilesDir(), "names.json");
+        try (InputStream in = getAssets().open("names.json");
+             OutputStream os = new FileOutputStream(out)) {
+            byte[] buf = new byte[1 << 16];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                os.write(buf, 0, n);
+            }
+        }
+        namesFile = out;
+        return out;
+    }
+
+    private void showSettings() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(32, 16, 32, 0);
+        final EditText key = new EditText(this);
+        key.setHint("Gemini API key");
+        key.setText(prefs.getString("api_key", ""));
+        final EditText model = new EditText(this);
+        model.setHint("model");
+        model.setText(prefs.getString("model", "gemini-3-flash-preview"));
+        box.addView(key);
+        box.addView(model);
+        new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.settings))
+                .setMessage("المفتاح بيتخزن على تليفونك بس. الكروت الغامضة هي اللي بتتبعت للـ AI.")
+                .setView(box)
+                .setPositiveButton("حفظ", (d, w) -> {
+                    prefs.edit().putString("api_key", key.getText().toString().trim())
+                            .putString("model", model.getText().toString().trim())
+                            .apply();
+                    Toast.makeText(this, "اتحفظ", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("إلغاء", null)
+                .show();
     }
 
     private void ensurePython() {

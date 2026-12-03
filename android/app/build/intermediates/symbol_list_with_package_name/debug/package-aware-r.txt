@@ -689,6 +689,7 @@ id action_text
 id actions
 id activity_chooser_view_content
 id add
+id ai
 id alertTitle
 id always
 id async
@@ -763,6 +764,7 @@ id search_plate
 id search_src_text
 id search_voice_btn
 id select_dialog_listview
+id settings
 id share
 id shortcut
 id showCustom
@@ -894,12 +896,14 @@ string abc_searchview_description_voice
 string abc_shareactionprovider_share_with
 string abc_shareactionprovider_share_with_application
 string abc_toolbar_collapse_description
+string ai_working
 string androidx_startup
 string app_name
 string hint
 string pick
 string preparing
 string search_menu_title
+string settings
 string share
 string status_bar_notification_info_overflow
 string working

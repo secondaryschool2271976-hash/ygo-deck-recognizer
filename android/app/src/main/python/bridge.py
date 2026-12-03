@@ -69,6 +69,7 @@ def run(image_path, cards_dir):
                 'pwd': cands[0]['pwd'] if cands else '',
                 'lang': cands[0].get('lang', '') if cands else '',
                 'score': round(float(cands[0]['score']), 3) if cands else 0.0,
+                'x': int(r['x']), 'y': int(r['y']), 'w': int(r['w']), 'h': int(r['h']),
                 'margin': round(float(r.get('margin', 0.0)), 3),
                 'alts': [c['pwd'] for c in cands[1:3]],
             })
@@ -77,3 +78,73 @@ def run(image_path, cards_dir):
         import traceback
         return json.dumps({'ok': False, 'error': '%s: %s' % (type(exc).__name__, exc),
                            'trace': traceback.format_exc()[-1500:]})
+
+
+# ---------------------------------------------------------------- AI escalation
+# Only used for images the offline matcher cannot settle. The whole screenshot goes to the
+# vision model in one request: cutting uncertain cells out and sending a contact sheet looked
+# tidier, but on exactly the images that need help the grid coordinates are the part that is
+# wrong, so the crops showed panel text instead of cards.
+
+import re  # noqa: E402
+
+
+def ai_prompt():
+    return (
+        'This is a screenshot of a Yu-Gi-Oh deck screen from a game. Read the cards it shows '
+        'and reply with JSON only, no prose, in this shape: '
+        '{"main": ["Card Name", ...], "extra": ["Card Name", ...], "side": ["Card Name", ...]}. '
+        'Give each card its English name exactly as printed on the card, in reading order '
+        '(left to right, top to bottom), and repeat a card once for every copy you can see. '
+        'The small deck in the box labelled FUSION DECK is the extra deck. Use null for a slot '
+        'you cannot read.'
+    )
+
+
+def _norm(name):
+    n = (name or '').lower()
+    n = re.sub(r'[^a-z0-9 ]+', ' ', n)
+    return re.sub(r'\s+', ' ', n).strip()
+
+
+def _name_table(names_path):
+    names = json.load(open(names_path, encoding='utf-8'))
+    by_name = {}
+    for pwd, entry in names.items():
+        for val in entry.values():
+            key = _norm(val)
+            if key:
+                by_name.setdefault(key, []).append(pwd)
+    return by_name
+
+
+def apply_ai_deck(answer_text, names_path):
+    """Turn the model's deck listing into a .ydk. Names it cannot map to a password are
+    reported back so the app can show them."""
+    by_name = _name_table(names_path)
+    text = answer_text or ''
+    start, end = text.find('{'), text.rfind('}')
+    deck = {}
+    if start >= 0 and end > start:
+        try:
+            deck = json.loads(text[start:end + 1])
+        except Exception:
+            deck = {}
+    zones = {'main': [], 'fusion': [], 'side': []}
+    unresolved = []
+    for src, dst in (('main', 'main'), ('extra', 'fusion'), ('side', 'side')):
+        for name in (deck.get(src) or []):
+            if not name:
+                unresolved.append({'zone': dst, 'name': ''})
+                continue
+            hits = by_name.get(_norm(name), [])
+            if len(hits) == 1:
+                zones[dst].append(hits[0])
+            else:
+                unresolved.append({'zone': dst, 'name': str(name)})
+    out = ['#created by Deck', '#main'] + zones['main']
+    out += ['#extra'] + zones['fusion']
+    out += ['!side'] + zones['side']
+    return json.dumps({'ok': True, 'ydk': '\n'.join(out) + '\n',
+                       'counts': {k: len(v) for k, v in zones.items()},
+                       'unresolved': unresolved})
