@@ -150,25 +150,50 @@ def components(mask):
 
 
 # ---------------------------------------------------------------- index
+def face_language(path):
+    """Which face set an image belongs to: the Arabic renders are named ad_<password>,
+    the English (classic) faces use their set-code name such as lob001."""
+    stem = os.path.splitext(os.path.basename(path))[0].lower()
+    return 'ar' if stem.startswith('ad_') else 'en'
+
+
 class Index:
-    def __init__(self, folder, cell_w, cell_h):
-        self.folder = folder
+    """Union of every face set given: each reference keeps its password and its language,
+    so a screenshot may mix Arabic-faced and English-faced cards and each cell is matched
+    against all references at once."""
+
+    def __init__(self, sources, cell_w, cell_h):
+        if isinstance(sources, str):
+            sources = [sources]
+        self.specs = list(sources)
+        self.sources = []
+        for spec in sources:
+            lang, folder = (spec.split(':', 1) if ':' in spec and not os.path.isdir(spec) else ('', spec))
+            if not os.path.isdir(folder):
+                raise SystemExit('index folder not found: %s' % folder)
+            self.sources.append((lang or '', folder))
+        self.folder = self.sources[0][1]
         self.cell = (cell_w, cell_h)
-        self.paths = [os.path.join(folder, f) for f in sorted(os.listdir(folder))
-                      if f.lower().endswith(EXT)]
-        self.pwd, self.desc, self.col, self.hue = [], [], [], []
-        for p in self.paths:
-            pw = password_of(p)
-            if not pw:
-                continue
-            im = Image.open(p).convert('RGB').resize((cell_w, cell_h), Image.LANCZOS)
-            self.pwd.append(pw)
-            self.desc.append(art_desc(im))
-            self.col.append(colour_desc(im))
-            self.hue.append(frame_hue(im))
+        self.paths, self.pwd, self.desc, self.col, self.hue, self.lang = [], [], [], [], [], []
+        for forced_lang, folder in self.sources:
+            for f in sorted(os.listdir(folder)):
+                if not f.lower().endswith(EXT):
+                    continue
+                p = os.path.join(folder, f)
+                pw = password_of(p)
+                if not pw:
+                    continue
+                im = Image.open(p).convert('RGB').resize((cell_w, cell_h), Image.LANCZOS)
+                self.paths.append(p)
+                self.pwd.append(pw)
+                self.lang.append(forced_lang or face_language(p))
+                self.desc.append(art_desc(im))
+                self.col.append(colour_desc(im))
+                self.hue.append(frame_hue(im))
         if not self.pwd:
-            raise SystemExit('no password-named card images in %s' % folder)
+            raise SystemExit('no password-named card images in %s' % ', '.join(f for _, f in self.sources))
         self.pwd = np.array(self.pwd)
+        self.lang = np.array(self.lang)
         self.desc = np.stack(self.desc)
         self.col = np.stack(self.col)
         self.hue = np.array(self.hue)
@@ -177,10 +202,12 @@ class Index:
 _INDEX_CACHE = {}
 
 
-def get_index(folder, w, h):
-    key = (os.path.abspath(folder), w, h)
+def get_index(sources, w, h):
+    if isinstance(sources, str):
+        sources = [sources]
+    key = (tuple(os.path.abspath(s) for s in sources), w, h)
     if key not in _INDEX_CACHE:
-        _INDEX_CACHE[key] = Index(folder, w, h)
+        _INDEX_CACHE[key] = Index(list(sources), w, h)
     return _INDEX_CACHE[key]
 
 
@@ -356,7 +383,8 @@ def match_cell(img, cell, index, w, h, offsets=(-3, -2, -1, 0, 1, 2, 3), topk=5)
     sc = index.desc[short] @ qd
     order = short[np.argsort(-sc)]
     scores = index.desc[order] @ qd
-    cands = [{'pwd': str(index.pwd[i]), 'score': float(s)} for i, s in zip(order[:topk], scores[:topk])]
+    cands = [{'pwd': str(index.pwd[i]), 'score': float(s), 'lang': str(index.lang[i])}
+             for i, s in zip(order[:topk], scores[:topk])]
     margin = cands[0]['score'] - cands[1]['score'] if len(cands) > 1 else 0.0
     if cands[0]['score'] < OCCUPIED:
         return {'status': 'empty', 'score': cands[0]['score'], 'margin': margin, 'cands': cands}
@@ -365,7 +393,7 @@ def match_cell(img, cell, index, w, h, offsets=(-3, -2, -1, 0, 1, 2, 3), topk=5)
             'margin': margin, 'cands': cands}
 
 
-def calibrate(img, cells, folder, fw, fh, sample=6):
+def calibrate(img, cells, sources, fw, fh, sample=6):
     """Pick the cell size that makes a sample of slots match best."""
     step = max(1, len(cells) // sample)
     probe = cells[::step][:sample]
@@ -373,7 +401,7 @@ def calibrate(img, cells, folder, fw, fh, sample=6):
     for wf in (1.02, 1.07, 1.12):
         w = max(24, int(round(fw * wf)))
         h = max(30, int(round(fh * 1.05)))
-        idx = get_index(folder, w, h)
+        idx = get_index(sources, w, h)
         tot = sum(match_cell(img, c, idx, w, h, offsets=(0,))['score'] for c in probe)
         if best is None or tot > best[0]:
             best = (tot, w, h, idx)
@@ -381,7 +409,7 @@ def calibrate(img, cells, folder, fw, fh, sample=6):
     best = None
     for hf in (1.00, 1.06, 1.12):
         h = max(30, int(round(fh * hf)))
-        idx = get_index(folder, w0, h)
+        idx = get_index(sources, w0, h)
         tot = sum(match_cell(img, c, idx, w0, h, offsets=(0,))['score'] for c in probe)
         if best is None or tot > best[0]:
             best = (tot, w0, h, idx)
@@ -416,10 +444,10 @@ def recognise(img, index):
         return [], (0, 0)
     fw, fh, pitch_x, pitch_y = geom
     if calibrated:
-        w, h, idx = calibrate(img, cells, index.folder, fw, fh)
+        w, h, idx = calibrate(img, cells, index.specs, fw, fh)
     else:
         w, h = int(round(fw)), int(round(fh))
-        idx = get_index(index.folder, w, h)
+        idx = get_index(index.specs, w, h)
     out = []
     for c in cells:
         r = match_cell(img, c, idx, w, h)
@@ -457,9 +485,10 @@ def write_report(results, path, img_path):
         if r['status'] == 'empty':
             continue
         cands = ', '.join('%s %.2f' % (c['pwd'], c['score']) for c in r['cands'][:3])
-        lines.append('row %d col %2d  %-6s  %-9s  best %s  margin %.3f   [%s]' % (
+        lines.append('row %d col %2d  %-6s  %-9s  best %s %s  margin %.3f   [%s]' % (
             r['row'], r['col'], ZONES[min(r.get('zone', 0), 2)], r['status'],
-            r['cands'][0]['pwd'] if r['cands'] else '-', r['margin'], cands))
+            r['cands'][0]['pwd'] if r['cands'] else '-',
+            '(' + r['cands'][0].get('lang', '?') + ')' if r['cands'] else '', r['margin'], cands))
         if r['status'] != 'ok':
             unsure.append(r)
     cards = [r for r in results if r['status'] != 'empty']
@@ -530,7 +559,9 @@ def selftest(index, n_cards=30, seed=0):
 # ---------------------------------------------------------------- main
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--index', required=True)
+    ap.add_argument('--index', required=True, action='append',
+                    help='card image folder, repeatable; prefix with a language tag and a colon '
+                         '(en:/path or ar:/path) when the folder name does not say it')
     ap.add_argument('--image')
     ap.add_argument('--out', default='deck.ydk')
     ap.add_argument('--cell', default='80x100', help='starting cell size for the index')
@@ -539,7 +570,10 @@ def main():
 
     cw, ch = [int(v) for v in a.cell.lower().split('x')]
     index = Index(a.index, cw, ch)
-    print('index: %d cards' % len(index.pwd))
+    counts = {}
+    for lg in index.lang:
+        counts[lg] = counts.get(lg, 0) + 1
+    print('index: %d cards (%s)' % (len(index.pwd), ', '.join('%s %d' % (k, v) for k, v in sorted(counts.items()))))
 
     if a.selftest:
         selftest(index, a.selftest)

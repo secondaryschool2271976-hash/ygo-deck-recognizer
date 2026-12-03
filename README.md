@@ -21,19 +21,34 @@ No network, no model: numpy + Pillow (+ scipy). One file, `recognizer.py`.
 
 ```
 python3 recognizer.py --index <card image folder> --image screenshot.png --out deck.ydk
+python3 recognizer.py --index <arabic folder> --index <english folder> --image shot.png --out deck.ydk
 python3 recognizer.py --index <card image folder> --selftest 30
 ```
 
 `--index` is a folder of card images named by password (`89631139.png`, `ad_89631139.webp`).
-`--selftest N` renders N cards from that folder, jitters them, and reports exact / wrong /
-abstained so you can see the matcher's accuracy on ideal input.
+Repeat it to give several face sets: the index is the union of all of them, every reference
+keeps its password and its face language, and every cell is matched against all references at
+once. So one screenshot may hold Arabic-faced cards, English-faced cards, or a mix of both, and
+nothing in the pipeline assumes one language per image. A folder whose filenames do not say the
+language can be tagged explicitly: `--index en:/path/to/classic_cards`.
 
-### Building the index folder
+`--selftest N` renders N cards from the index, jitters and compresses them, and reports exact /
+wrong / abstained so you can see the matcher's accuracy on ideal input.
+
+### Building the index folders
+
+Arabic faces, from the repo's own pack:
 
 ```
-mkdir cards && cd cards
+mkdir cards_ar && cd cards_ar
 unzip ../game/assets/cards/arabic_cards.zip 'ad_*.webp'
 ```
+
+English (classic) faces, from the game data the app already uses: `data/common/card/`
+inside `bundled_data.pck` (the content pack the launcher builds and the app imports), or the
+same folder inside the converted `PoC Data` directory. Copy it next to the Arabic folder and
+pass both with two `--index` flags. The app picks the face per card by `card_style`, so both
+sets use the same 8-digit passwords and the deck file is identical either way.
 
 ## Outputs
 
@@ -51,5 +66,10 @@ by row/column so they can be fixed by hand. There is no fix-up UI.
 - Card names at deck-screen scale are about 7 px tall; OCR is useless there, so matching is
   closed-set over the index folder only.
 - A card that is not in the index cannot be recognised, only abstained on.
+- Face sets are not interchangeable artwork: the app's English faces crop the artwork window
+  tighter than the Arabic renders and than public card scans, so each face set needs its own
+  references in the index. A cell is only confident against the set it was rendered from.
+- Grid detection wants at least three rows of cards; a very short strip of thumbnails can
+  fail to lock on.
 - On-screen thumbnails are squashed to about 0.8 aspect, so the reference images are resized
   to the on-screen cell, not the other way round.
