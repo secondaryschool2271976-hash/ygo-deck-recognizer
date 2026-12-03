@@ -93,6 +93,7 @@ def run(image_path, cards_dir, cache_dir='', prebuilt=''):
                 'alts': [c['pwd'] for c in cands[1:3]],
                 'cands': [{'pwd': c['pwd'], 'score': round(float(c['score']), 3), 'file': c.get('file', '')}
                           for c in cands[:3]],
+                'pool': [c['pwd'] for c in cands[:5]],
             })
         return json.dumps(payload)
     except Exception as exc:  # the app shows this instead of crashing
@@ -139,6 +140,82 @@ def _name_table(names_path):
     return by_name
 
 
+def _lookup(by_name, name):
+    """Passwords for a card name as the model wrote it: exact after normalising, else a close
+    spelling (apostrophes, hyphens, a dropped word are the usual differences)."""
+    key = _norm(name)
+    if key in by_name:
+        return by_name[key]
+    import difflib
+    near = difflib.get_close_matches(key, list(by_name), n=1, cutoff=0.88)
+    return by_name[near[0]] if near else []
+
+
+def merge_ai(cards_json, answer_text, names_path):
+    """Use the model's names to settle only what the offline pass could not.
+
+    The offline result stays: every confident card keeps the password the matcher found, and
+    the model never overwrites it (about 40% of the pack's cards have no English name in the
+    bundled database, so a name-based deck silently loses them). The model's main list is in
+    reading order, so it lines up with the offline slots only if the counts agree, and it is
+    trusted for the uncertain slots only if it also agrees with the offline answer on the
+    confident ones. Even then a name is accepted for a slot only if that card is among the
+    slot's own top five candidates. Side and extra decks, which the offline pass does not
+    read, are taken from the model."""
+    cards = json.loads(cards_json)
+    by_name = _name_table(names_path)
+    names = json.load(open(names_path, encoding='utf-8'))
+    text = answer_text or ''
+    start, end = text.find('{'), text.rfind('}')
+    deck = {}
+    if start >= 0 and end > start:
+        try:
+            deck = json.loads(text[start:end + 1])
+        except Exception:
+            deck = {}
+    ai_main = deck.get('main') or []
+    main_idx = [i for i, c in enumerate(cards) if c.get('zone') == 'main']
+    aligned = len(ai_main) == len(main_idx)
+    agree = total = 0
+    if aligned:
+        for k, i in enumerate(main_idx):
+            c = cards[i]
+            ent = names.get(c.get('pwd'))
+            if c.get('status') == 'ok' and ent and ai_main[k]:
+                total += 1
+                if _norm(next(iter(ent.values()))) == _norm(ai_main[k]):
+                    agree += 1
+    trusted = aligned and total >= 5 and agree >= 0.8 * total
+    resolved = {}
+    if trusted:
+        for k, i in enumerate(main_idx):
+            c = cards[i]
+            if c.get('status') == 'ok' or not ai_main[k]:
+                continue
+            pool = set(c.get('pool') or [])
+            hits = [h for h in _lookup(by_name, ai_main[k]) if h in pool]
+            if len(hits) == 1:
+                resolved[str(i)] = hits[0]
+    extra, side, unresolved = [], [], []
+    for src, dst in (('extra', extra), ('side', side)):
+        for name in (deck.get(src) or []):
+            hits = _lookup(by_name, name) if name else []
+            if len(hits) > 1:
+                # same name under two passwords: prefer the ones the card pack knows
+                known = set()
+                for ix in _INDEX.values():
+                    known |= set(str(p) for p in ix.pwd)
+                hits = [h for h in hits if h in known][:1] or hits[:0]
+            if len(hits) == 1:
+                dst.append(hits[0])
+            else:
+                unresolved.append({'zone': src, 'name': str(name or '')})
+    return json.dumps({'ok': True, 'aligned': aligned, 'agree': agree, 'checked': total,
+                       'trusted': trusted, 'resolved': resolved, 'extra': extra, 'side': side,
+                       'unresolved': unresolved,
+                       'uncertain_left': len([c for c in cards if c.get('status') != 'ok']) - len(resolved)})
+
+
 def apply_ai_deck(answer_text, names_path):
     """Turn the model's deck listing into a .ydk. Names it cannot map to a password are
     reported back so the app can show them."""
@@ -158,7 +235,7 @@ def apply_ai_deck(answer_text, names_path):
             if not name:
                 unresolved.append({'zone': dst, 'name': ''})
                 continue
-            hits = by_name.get(_norm(name), [])
+            hits = _lookup(by_name, name)
             if len(hits) == 1:
                 zones[dst].append(hits[0])
             else:

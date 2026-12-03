@@ -57,6 +57,8 @@ public class MainActivity extends AppCompatActivity {
     private boolean packReady = false;
     private LinearLayout altBox;
     private File lastShot;
+    private final java.util.List<String> aiExtra = new java.util.ArrayList<>();
+    private final java.util.List<String> aiSide = new java.util.ArrayList<>();
     private JSONArray lastCards = new JSONArray();
     private final Map<Integer, String> accepted = new HashMap<>();
     private Map<String, String> cardNames;
@@ -169,6 +171,60 @@ public class MainActivity extends AppCompatActivity {
             String answer = Gemini.ask(key, model, bytes, (attempt, used) -> ui.post(() ->
                     aiStatus.setText("الخدمة مشغولة دلوقتي، بنحاول تاني... (" + attempt + ")")));
             File names = ensureNames();
+            if (lastCards != null && lastCards.length() > 0) {
+                String m = bridge.callAttr("merge_ai", lastCards.toString(), answer, names.getAbsolutePath()).toString();
+                JSONObject mo = new JSONObject(m);
+                JSONObject res = mo.optJSONObject("resolved");
+                final int got = res == null ? 0 : res.length();
+                final int ex = mo.optJSONArray("extra") == null ? 0 : mo.optJSONArray("extra").length();
+                final int sd = mo.optJSONArray("side") == null ? 0 : mo.optJSONArray("side").length();
+                final int unres = mo.optJSONArray("unresolved") == null ? 0 : mo.optJSONArray("unresolved").length();
+                final int left = mo.optInt("uncertain_left", 0);
+                final boolean trusted = mo.optBoolean("trusted", false);
+                final String diagLine = String.format("AI: متطابق %d من %d · مرتب %s",
+                        mo.optInt("agree"), mo.optInt("checked"), mo.optBoolean("aligned") ? "ايوه" : "لا");
+                ui.post(() -> {
+                    try {
+                        aiExtra.clear();
+                        aiSide.clear();
+                        JSONArray ea = mo.optJSONArray("extra");
+                        JSONArray sa = mo.optJSONArray("side");
+                        for (int q = 0; ea != null && q < ea.length(); q++) {
+                            aiExtra.add(ea.getString(q));
+                        }
+                        for (int q = 0; sa != null && q < sa.length(); q++) {
+                            aiSide.add(sa.getString(q));
+                        }
+                        if (res != null) {
+                            java.util.Iterator<String> it = res.keys();
+                            while (it.hasNext()) {
+                                String k = it.next();
+                                accepted.put(Integer.parseInt(k), res.getString(k));
+                            }
+                        }
+                    } catch (Exception ignored) {
+                    }
+                    lastYdkText = buildYdk();
+                    buildAlts();
+                    setBusy(false, "");
+                    String line = String.format("AI: حلّ %d كارت غامض · إكسترا %d · سايد %d", got, ex, sd);
+                    if (left > 0) {
+                        line += " · لسه " + left + " غامض (شوف البدائل)";
+                    }
+                    if (unres > 0) {
+                        line += " · " + unres + " اسم مش معروف";
+                    }
+                    if (!trusted) {
+                        line += " · ترتيب الـ AI مش مطابق، ما غيّرتش في الغامض";
+                    }
+                    aiStatus.setText(line);
+                    if (diag != null) {
+                        diag.setText(diag.getText() + "\n" + diagLine);
+                    }
+                    shareButton.setEnabled(true);
+                });
+                return;
+            }
             String merged = bridge.callAttr("apply_ai_deck", answer, names.getAbsolutePath()).toString();
             JSONObject o = new JSONObject(merged);
             if (!o.optBoolean("ok", false)) {
@@ -379,6 +435,8 @@ public class MainActivity extends AppCompatActivity {
                 lastYdkText = o.optString("ydk");
                 lastCards = cards == null ? new JSONArray() : cards;
                 accepted.clear();
+                aiExtra.clear();
+                aiSide.clear();
                 buildAlts();
                 shareButton.setEnabled(true);
             } catch (Exception e) {
@@ -438,6 +496,16 @@ public class MainActivity extends AppCompatActivity {
             }
             String zone = c.optString("zone");
             (zone.equals("fusion") ? extra : (zone.equals("side") ? side : main)).append(pwd).append('\n');
+        }
+        if (extra.length() == 0) {
+            for (String p : aiExtra) {
+                extra.append(p).append('\n');
+            }
+        }
+        if (side.length() == 0) {
+            for (String p : aiSide) {
+                side.append(p).append('\n');
+            }
         }
         return "#created by Deck\n#main\n" + main + "#extra\n" + extra + "!side\n" + side;
     }
@@ -537,6 +605,9 @@ public class MainActivity extends AppCompatActivity {
                 final View col = column(faceOf(cd.optString("file")),
                         String.format("%s\n%.2f", nm, cd.optDouble("score")), 64, 92);
                 cols.add(col);
+                if (pwd.equals(accepted.get(idx))) {
+                    col.setBackgroundColor(0xFF2E7D32);
+                }
                 col.setOnClickListener(v -> {
                     if (pwd.equals(accepted.get(idx))) {
                         accepted.remove(idx);
