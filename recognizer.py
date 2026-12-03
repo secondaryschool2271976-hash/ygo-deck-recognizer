@@ -205,7 +205,8 @@ CACHE_DIR = ''
 # Bump this whenever the descriptors or the detector's geometry change: the on-disk index
 # cache is keyed on the face set and the cell size, so without a salt an app update could
 # keep loading a table built by the previous version and quietly score against it.
-INDEX_VERSION = 'v6'
+INDEX_VERSION = 'v7'
+INDEX_SIZE = (64, 92)   # the reference table is built once at this size; see bridge.get_index
 
 
 def _cache_path(cache_dir, sources, cell_w, cell_h):
@@ -304,6 +305,26 @@ class Index:
                 os.replace(tmp + '.npz', cache)
             except Exception:
                 pass
+
+
+def save_prebuilt(index, path):
+    """Write the descriptor table so the app can ship it instead of building it on a phone."""
+    np.savez(path, paths=np.array([os.path.basename(p) for p in index.paths]), pwd=index.pwd,
+             lang=index.lang, desc=index.desc, col=index.col, hue=index.hue)
+
+
+def load_prebuilt(path, folder):
+    """An Index from a table made by save_prebuilt: no image decoding at all."""
+    z = np.load(path, allow_pickle=False)
+    idx = Index.__new__(Index)
+    idx.specs = [folder]
+    idx.sources = [('', folder)]
+    idx.folder = folder
+    idx.cell = INDEX_SIZE
+    idx.paths = [os.path.join(folder, str(v)) for v in z['paths']]
+    idx.pwd, idx.lang = z['pwd'], z['lang']
+    idx.desc, idx.col, idx.hue = z['desc'], z['col'], z['hue']
+    return idx
 
 
 FOLDER_FOR_TEMPLATES = ''
@@ -964,7 +985,8 @@ def top_matches(index, QD, QC, QH, topk=5):
             if pw in seen:
                 continue
             seen.add(pw)
-            cands.append({'pwd': pw, 'score': float(row[j]), 'lang': str(index.lang[j])})
+            cands.append({'pwd': pw, 'score': float(row[j]), 'lang': str(index.lang[j]),
+                          'file': os.path.basename(index.paths[j])})
             if len(cands) >= topk:
                 break
         margin = cands[0]['score'] - cands[1]['score'] if len(cands) > 1 else 0.0
@@ -1186,6 +1208,62 @@ def find_grid_v3(img):
     return cells, (w, h)
 
 
+def _geom_objective(img, probe, index, w, h, dx, dy):
+    moved = [{'x': c['x'] + dx, 'y': c['y'] + dy} for c in probe]
+    QD, QC, QH = describe_cells(img, moved, w, h)
+    res = top_matches(index, QD, QC, QH, topk=2)
+    n_ok = sum(1 for r in res if classify(r['score'], r['margin']) == 'ok')
+    mean_margin = float(np.mean([min(r['margin'], 0.15) for r in res]))
+    return n_ok + mean_margin
+
+
+def _full_objective(img, probe, index, w, h, dx, dy):
+    """Same measure as _geom_objective but through the real matcher, with its per-slot
+    offset search, so a size is judged the way it will actually be used."""
+    moved = [{'x': c['x'] + dx, 'y': c['y'] + dy} for c in probe]
+    res = match_cells(img, moved, index, w, h)
+    n_ok = sum(1 for r in res if classify(r['score'], r['margin']) == 'ok')
+    mean_margin = float(np.mean([min(r['margin'], 0.15) for r in res]))
+    return n_ok + mean_margin
+
+
+def refine_geometry(img, cells, index, w, h, n_probe=16, keep=5):
+    """Fit the card box to this picture by how well real cards match it.
+
+    The detector measures the pitch well but the card's own width and height only roughly,
+    and a box a few pixels off is what leaves half the cards uncertain on small screenshots.
+    Stage one ranks a spread of sizes and small grid shifts with a cheap measure. Stage two
+    re-scores the best few, and the detector's own box, through the real matcher. The
+    detector's box is kept unless another clearly beats it."""
+    if not cells:
+        return cells, w, h
+    step = max(1, len(cells) // n_probe)
+    probe = cells[::step][:n_probe]
+    cand = {(w, h, 0, 0): _geom_objective(img, probe, index, w, h, 0, 0)}
+    for dw in range(-5, 3):
+        for dh in range(-14, 7, 2):
+            ww, hh = w + dw, h + dh
+            if ww >= 10 and hh >= 14 and (dw or dh):
+                cand[(ww, hh, 0, 0)] = _geom_objective(img, probe, index, ww, hh, 0, 0)
+    top = sorted(cand, key=lambda k: -cand[k])[:keep]
+    shifted = {}
+    for ww, hh, _, _ in top[:2]:
+        for dx, dy in ((-2, 0), (2, 0), (0, -2), (0, 2), (-1, -1), (1, 1), (-1, 1), (1, -1)):
+            shifted[(ww, hh, dx, dy)] = _geom_objective(img, probe, index, ww, hh, dx, dy)
+    pool = list(top) + sorted(shifted, key=lambda k: -shifted[k])[:3]
+    if (w, h, 0, 0) not in pool:
+        pool.append((w, h, 0, 0))
+    scored = {k: _full_objective(img, probe, index, *k) for k in pool}
+    best = max(scored, key=lambda k: scored[k])
+    if scored[best] < scored[(w, h, 0, 0)] + 1.5:
+        return cells, w, h
+    ww, hh, dx, dy = best
+    for c in cells:
+        c['x'] += dx
+        c['y'] += dy
+    return cells, ww, hh
+
+
 def align_rows(img, cells, index, w, h):
     """Slide each row sideways to its best fit.
 
@@ -1256,6 +1334,44 @@ def match_cells(img, cells, index, w, h, span=2, topk=5):
     return top_matches(index, QD, QC, QH, topk=topk)
 
 
+RESCUE_SCORE = 0.58
+RESCUE_MARGIN = 0.05
+RESCUE_SIZES = ((0, 0), (-2, -5), (-2, 0), (0, -5), (-3, -8), (2, 4))
+
+
+def rescue_uncertain(img, out, index, w, h):
+    """Second look at the slots the first pass could not settle.
+
+    A card box a couple of pixels off in size or position is the usual reason a slot scores
+    in the middle. Each uncertain slot is re-described over a small set of boxes and takes a
+    new answer only if one of them gives a clear win, held to a stricter bar than the first
+    pass so that trying many boxes cannot talk a wrong card into being confident."""
+    todo = [r for r in out if r['status'] == 'uncertain']
+    if not todo:
+        return out
+    W, H = img.size
+    best = [None] * len(todo)
+    for dw, dh in RESCUE_SIZES:
+        ww, hh = w + dw, h + dh
+        if ww < 10 or hh < 14:
+            continue
+        for dx in (-2, 0, 2):
+            for dy in (-2, 0, 2):
+                slots = [{'x': r['x'] + dx + (w - ww) // 2 * 0, 'y': r['y'] + dy} for r in todo]
+                QD, QC, QH = describe_cells(img, slots, ww, hh)
+                for i, m in enumerate(top_matches(index, QD, QC, QH, topk=5)):
+                    if m['score'] >= RESCUE_SCORE and m['margin'] >= RESCUE_MARGIN:
+                        if best[i] is None or m['margin'] > best[i][0]['margin']:
+                            best[i] = (m, slots[i]['x'], slots[i]['y'], ww, hh)
+    for r, b in zip(todo, best):
+        if b is None:
+            continue
+        m, x, y, ww, hh = b
+        r.update({'status': 'ok', 'score': m['score'], 'margin': m['margin'], 'cands': m['cands'],
+                  'x': x, 'y': y, 'w': ww, 'h': hh})
+    return out
+
+
 def classify(score, margin):
     if score >= OK_SCORE and margin >= MIN_MARGIN:
         return 'ok'
@@ -1278,6 +1394,7 @@ def recognise(img, index, grid=None):
             out.append({'row': c['row'], 'col': c['col'], 'x': c['x'], 'y': c['y'], 'w': w, 'h': h,
                         'status': classify(r['score'], r['margin']), 'score': r['score'],
                         'margin': r['margin'], 'cands': r['cands'], 'zone': 0})
+        out = rescue_uncertain(img, out, index, w, h)
         keep = [r for r in out if r['status'] != 'empty']
         assign_zones(keep)
         for r in out:

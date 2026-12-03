@@ -56,6 +56,7 @@ public class MainActivity extends AppCompatActivity {
     private boolean pythonReady = false;
     private boolean packReady = false;
     private LinearLayout altBox;
+    private File lastShot;
     private JSONArray lastCards = new JSONArray();
     private final Map<Integer, String> accepted = new HashMap<>();
     private Map<String, String> cardNames;
@@ -121,8 +122,11 @@ public class MainActivity extends AppCompatActivity {
                 PyObject bridge = Python.getInstance().getModule("bridge");
                 File cache = new File(getFilesDir(), "index_cache");
                 cache.mkdirs();
+                File prebuilt = ensurePrebuilt();
                 String json = bridge.callAttr("run", shot.getAbsolutePath(),
-                        cards.getAbsolutePath(), cache.getAbsolutePath()).toString();
+                        cards.getAbsolutePath(), cache.getAbsolutePath(),
+                        prebuilt.getAbsolutePath()).toString();
+                lastShot = shot;
                 showResult(json);
 
                 // AI escalation: only when the offline matcher left cells it is unsure about
@@ -200,6 +204,24 @@ public class MainActivity extends AppCompatActivity {
                 }
             });
         }
+    }
+
+    private File ensurePrebuilt() throws Exception {
+        File out = new File(getFilesDir(), "index_v7.npz");
+        if (out.exists() && out.length() > 1000) {
+            return out;
+        }
+        File tmp = new File(getFilesDir(), "index_v7.tmp");
+        try (InputStream in = getAssets().open("index.npz");
+             OutputStream os = new FileOutputStream(tmp)) {
+            byte[] buf = new byte[1 << 16];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                os.write(buf, 0, n);
+            }
+        }
+        tmp.renameTo(out);
+        return out;
     }
 
     private File ensureNames() throws Exception {
@@ -420,6 +442,57 @@ public class MainActivity extends AppCompatActivity {
         return "#created by Deck\n#main\n" + main + "#extra\n" + extra + "!side\n" + side;
     }
 
+    private android.graphics.Bitmap cropOf(JSONObject c) {
+        try {
+            if (lastShot == null || !lastShot.exists()) {
+                return null;
+            }
+            android.graphics.Bitmap full = android.graphics.BitmapFactory.decodeFile(lastShot.getAbsolutePath());
+            if (full == null) {
+                return null;
+            }
+            int x = Math.max(0, c.optInt("x"));
+            int y = Math.max(0, c.optInt("y"));
+            int w = Math.min(c.optInt("w"), full.getWidth() - x);
+            int h = Math.min(c.optInt("h"), full.getHeight() - y);
+            if (w <= 0 || h <= 0) {
+                return null;
+            }
+            return android.graphics.Bitmap.createBitmap(full, x, y, w, h);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private android.graphics.Bitmap faceOf(String file) {
+        try {
+            return android.graphics.BitmapFactory.decodeFile(new File(new File(getFilesDir(), "cards"), file).getAbsolutePath());
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private View column(android.graphics.Bitmap bmp, String caption, int dpW, int dpH) {
+        float d = getResources().getDisplayMetrics().density;
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding((int) (4 * d), (int) (4 * d), (int) (4 * d), (int) (4 * d));
+        android.widget.ImageView iv = new android.widget.ImageView(this);
+        iv.setLayoutParams(new LinearLayout.LayoutParams((int) (dpW * d), (int) (dpH * d)));
+        iv.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        if (bmp != null) {
+            iv.setImageBitmap(bmp);
+        }
+        col.addView(iv);
+        TextView t = new TextView(this);
+        t.setText(caption);
+        t.setTextColor(0xFFC9D0EA);
+        t.setTextSize(10);
+        t.setLayoutParams(new LinearLayout.LayoutParams((int) (dpW * d), LinearLayout.LayoutParams.WRAP_CONTENT));
+        col.addView(t);
+        return col;
+    }
+
     private void buildAlts() {
         altBox.removeAllViews();
         boolean any = false;
@@ -428,14 +501,14 @@ public class MainActivity extends AppCompatActivity {
             if (c == null || c.optString("status").equals("ok")) {
                 continue;
             }
-            JSONArray cands = c.optJSONArray("cands");
+            final JSONArray cands = c.optJSONArray("cands");
             if (cands == null || cands.length() == 0) {
                 continue;
             }
             if (!any) {
                 any = true;
                 TextView head = new TextView(this);
-                head.setText("\nبدائل للكروت الغامضة (اضغط على الصح عشان يدخل الديك)");
+                head.setText("\nبدائل للكروت الغامضة: الأولى صورتك، وبعدها أقرب الكروت. اضغط على الصح عشان يدخل الديك");
                 head.setTextColor(0xFFF5B300);
                 head.setTextSize(14);
                 altBox.addView(head);
@@ -445,33 +518,40 @@ public class MainActivity extends AppCompatActivity {
             label.setText(String.format("صف %d، عمود %d", c.optInt("row") + 1, c.optInt("col") + 1));
             label.setTextColor(0xFFE6E9F5);
             label.setTextSize(13);
-            label.setPadding(0, 12, 0, 0);
+            label.setPadding(0, 14, 0, 0);
             altBox.addView(label);
-            final java.util.List<Button> buttons = new java.util.ArrayList<>();
+            android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+            hs.addView(row);
+            row.addView(column(cropOf(c), "صورتك", 64, 92));
+            final java.util.List<View> cols = new java.util.ArrayList<>();
             for (int k = 0; k < cands.length(); k++) {
-                JSONObject cd = cands.optJSONObject(k);
+                final JSONObject cd = cands.optJSONObject(k);
                 final String pwd = cd.optString("pwd");
-                final String base = String.format("%s   %.2f", nameOf(pwd), cd.optDouble("score"));
-                final Button b = new Button(this);
-                b.setAllCaps(false);
-                b.setTextSize(13);
-                b.setText(base);
-                buttons.add(b);
-                b.setOnClickListener(v -> {
+                String nm = nameOf(pwd);
+                if (nm.length() > 34) {
+                    nm = nm.substring(0, 34);
+                }
+                final View col = column(faceOf(cd.optString("file")),
+                        String.format("%s\n%.2f", nm, cd.optDouble("score")), 64, 92);
+                cols.add(col);
+                col.setOnClickListener(v -> {
                     if (pwd.equals(accepted.get(idx))) {
                         accepted.remove(idx);
                     } else {
                         accepted.put(idx, pwd);
                     }
-                    for (int j = 0; j < buttons.size(); j++) {
-                        String p2 = cands.optJSONObject(j).optString("pwd");
-                        String t = String.format("%s   %.2f", nameOf(p2), cands.optJSONObject(j).optDouble("score"));
-                        buttons.get(j).setText(p2.equals(accepted.get(idx)) ? "✔ " + t : t);
+                    for (int j = 0; j < cols.size(); j++) {
+                        boolean on = cands.optJSONObject(j).optString("pwd").equals(accepted.get(idx));
+                        cols.get(j).setBackgroundColor(on ? 0xFF2E7D32 : 0x00000000);
                     }
                     lastYdkText = buildYdk();
                 });
-                altBox.addView(b);
+                row.addView(col);
             }
+            altBox.addView(hs);
         }
     }
 

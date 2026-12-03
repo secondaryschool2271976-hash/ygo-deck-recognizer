@@ -35,19 +35,23 @@ def _ydk_text(results):
 _INDEX = {}
 
 
-def get_index(cards_dir, cache_dir='', w=80, h=100):
-    """Building the index means decoding every reference face, which is the slowest step on
-    a phone, so it is kept for the life of the process and also cached on disk: the first
-    recognition on a device pays for it once, every later one loads the table instead."""
+def get_index(cards_dir, cache_dir='', w=None, h=None, prebuilt=''):
+    """The reference table. It no longer depends on the card size on screen (the artwork
+    window is taken as a fraction of the card, so one table serves every screenshot), which
+    means it is built once, and the APK ships it ready-made so a phone never builds it."""
     if cache_dir:
         R.CACHE_DIR = cache_dir
-    key = (cards_dir, w, h)
+    key = (cards_dir, prebuilt)
     if key not in _INDEX:
-        _INDEX[key] = R.Index([cards_dir], w, h, cache_dir=cache_dir or None)
+        if prebuilt and os.path.exists(prebuilt):
+            _INDEX[key] = R.load_prebuilt(prebuilt, cards_dir)
+        else:
+            _INDEX[key] = R.Index([cards_dir], R.INDEX_SIZE[0], R.INDEX_SIZE[1],
+                                  cache_dir=cache_dir or None)
     return _INDEX[key]
 
 
-def run(image_path, cards_dir, cache_dir=''):
+def run(image_path, cards_dir, cache_dir='', prebuilt=''):
     import time
     t0 = time.time()
     try:
@@ -56,10 +60,10 @@ def run(image_path, cards_dir, cache_dir=''):
         # and so the detector runs a single time per picture
         cells, geom = R.find_grid_v3(img)
         if cells:
-            index = get_index(cards_dir, cache_dir, int(geom[0]), int(geom[1]))
+            index = get_index(cards_dir, cache_dir, prebuilt=prebuilt)
             results, cell = R.recognise(img, index, grid=(cells, geom))
         else:
-            index = get_index(cards_dir, cache_dir)
+            index = get_index(cards_dir, cache_dir, prebuilt=prebuilt)
             results, cell = R.recognise(img, index)
         cards = [r for r in results if r['status'] != 'empty']
         payload = {
@@ -87,7 +91,8 @@ def run(image_path, cards_dir, cache_dir=''):
                 'x': int(r['x']), 'y': int(r['y']), 'w': int(r['w']), 'h': int(r['h']),
                 'margin': round(float(r.get('margin', 0.0)), 3),
                 'alts': [c['pwd'] for c in cands[1:3]],
-                'cands': [{'pwd': c['pwd'], 'score': round(float(c['score']), 3)} for c in cands[:3]],
+                'cands': [{'pwd': c['pwd'], 'score': round(float(c['score']), 3), 'file': c.get('file', '')}
+                          for c in cands[:3]],
             })
         return json.dumps(payload)
     except Exception as exc:  # the app shows this instead of crashing

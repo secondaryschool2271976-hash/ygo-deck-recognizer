@@ -11,8 +11,8 @@ android {
         applicationId "com.deck.recognizer"
         minSdk 24
         targetSdk 34
-        versionCode 8
-        versionName "0.1.7"
+        versionCode 9
+        versionName "0.2.0"
         ndk {
             // phones only; no emulator x86 build needed
             abiFilters "arm64-v8a", "armeabi-v7a"
