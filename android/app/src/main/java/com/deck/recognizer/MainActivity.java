@@ -111,14 +111,6 @@ public class MainActivity extends AppCompatActivity {
                         out.write(buf, 0, n);
                     }
                 }
-                String modeKey = prefs.getString("api_key", "");
-                if (prefs.getBoolean("ai_always", false) && !modeKey.isEmpty()) {
-                    ensurePython();
-                    ui.post(() -> setBusy(true, getString(R.string.ai_working)));
-                    runAi(Python.getInstance().getModule("bridge"), shot, modeKey,
-                            prefs.getString("model", "gemini-3-flash-preview"));
-                    return;
-                }
                 ensurePython();
                 File cards = ensurePack();
                 PyObject bridge = Python.getInstance().getModule("bridge");
@@ -139,7 +131,8 @@ public class MainActivity extends AppCompatActivity {
                     uncertain = new JSONObject(json).optInt("uncertain", 0);
                 } catch (Exception ignored) {
                 }
-                if (!key.isEmpty() && uncertain > 0) {
+                boolean aiAlways = prefs.getBoolean("ai_always", false);
+                if (!key.isEmpty() && (aiAlways || uncertain > 0)) {
                     runAi(bridge, shot, key, model);
                 } else if (uncertain > 0) {
                     final int left = uncertain;
