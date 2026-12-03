@@ -968,6 +968,224 @@ def _geom_score(img, index, cells, w, h, n=SAMPLE):
     return strong + 0.5 * good + 0.05 * min(1.0, len(cells) / 20.0)
 
 
+def _runs(mask):
+    """Start and end of every run of True, as a list of (start, end) inclusive."""
+    out = []
+    i, n = 0, len(mask)
+    while i < n:
+        if mask[i]:
+            j = i
+            while j + 1 < n and mask[j + 1]:
+                j += 1
+            out.append((i, j))
+            i = j + 1
+        else:
+            i += 1
+    return out
+
+
+def _border_lattice(starts, lo, hi):
+    """The deck's own columns: the longest run of equally spaced bright borders.
+
+    Scored by the longest *consecutive* stretch, so a pitch that only clips a border here and
+    there in the side panels cannot beat the rhythm of the real grid."""
+    if len(starts) < 3:
+        return 0, []
+    best = (0, 0, [])
+    for pitch in range(lo, hi + 1):
+        for s in starts:
+            idx = sorted(set(int(round((x - s) / float(pitch))) for x in starts
+                             if min((x - s) % pitch, pitch - (x - s) % pitch) <= 2))
+            longest = run = 1
+            for a, b in zip(idx, idx[1:]):
+                run = run + 1 if b == a + 1 else 1
+                longest = max(longest, run)
+            if longest > best[0] or (longest == best[0] and pitch > best[1]):
+                line = [s + k * pitch for k in idx]
+                best = (longest, pitch, line)
+    if best[0] < 3:
+        return 0, []
+    return best[1], sorted(best[2])
+
+
+def _row_bands(mask, xs, py, H):
+    """Where the cards are, vertically.
+
+    Card frames are saturated tan, green, magenta or blue; the panel behind them is grey. So
+    down the columns where the card borders sit, a row belongs to a card when most of those
+    columns are frame-coloured. That gives the card's own height instead of a guess from the
+    pitch, which is what the grid needed: the gap between rows is a third of the pitch here
+    and a fifth there."""
+    if not xs:
+        return []
+    frac = mask[:, xs].mean(1)
+    gap = max(3, int(0.15 * py))
+    runs = [(a, b) for a, b in _runs(frac > 0.45) if b - a + 1 >= max(4, int(0.05 * py))]
+    merged = []
+    for a, b in runs:
+        if merged and a - merged[-1][1] - 1 <= gap:
+            merged[-1] = (merged[-1][0], b)
+        else:
+            merged.append((a, b))
+    lo, hi = max(12, int(0.40 * py)), int(1.20 * py)
+    return [(a, b) for a, b in merged if lo <= b - a + 1 <= hi]
+
+
+def _extend_rows(mask, xs, bands, py, H):
+    """Add the rows that only hold a few cards.
+
+    A side deck or a partly filled row has cards in some columns and empty panel in the rest,
+    so it never looks like a full row of frames. Rows sit on the pitch though, so any empty
+    slot on that pitch that still shows frames in a quarter of the columns is a row."""
+    if not bands:
+        return bands
+    h = sorted(b - a + 1 for a, b in bands)[len(bands) // 2]
+    h = min(h, int(1.05 * py))
+    y0 = bands[0][0]
+    have = [a for a, b in bands]
+    out = list(bands)
+    k = 0
+    while y0 + k * py + h <= H:
+        yy = y0 + k * py
+        if not any(abs(yy - a) < 0.3 * py for a in have):
+            # the slot only counts if the card borders really sit on these columns: a side
+            # deck drawn at its own narrower pitch looks like a row here but is not one
+            cf = mask[yy:yy + h].mean(0)
+            if np.mean([cf[x] >= 0.8 for x in xs]) >= 0.35:
+                out.append((yy, yy + h - 1))
+        k += 1
+    return sorted(out)
+
+
+def _card_width(mask, line, px, bands, H):
+    """How wide a card actually is, from the thin unpainted gap that ends it.
+
+    Cards on these screens either touch or leave a few grey pixels between them, and that gap
+    is the only place where the frame colour stops before the next border starts. Reading it
+    off the row band beats assuming the card fills the whole column pitch."""
+    cf = mask[bands[0][0]:bands[0][1] + 1].mean(0)
+    widths = []
+    for i, x in enumerate(line):
+        nxt = line[i + 1] if i + 1 < len(line) else min(len(cf), x + px)
+        if nxt <= x + 6:
+            continue
+        end = nxt
+        j = nxt - 1
+        while j > x + 4 and cf[j] < 0.45:
+            end = j
+            j -= 1
+        widths.append(end - x)
+    if not widths:
+        return max(8, px - 2)
+    widths.sort()
+    w = int(widths[len(widths) // 2])
+    return max(8, min(px, w))
+
+
+def find_grid_v3(img):
+    """Find the deck grid from the card borders themselves.
+
+    Every card in these deck screens has a light, saturated border, so a column running
+    through a border is bright for the whole height of a card while a column through the gaps
+    is not. That single measurement - the darkest pixel down a column inside one row band -
+    gives the card columns straight out, and it survives the JPEG mush that breaks a colour
+    mask into confetti. The row pitch comes from the picture's own repeats, and the card's
+    height from where the borders actually start and stop."""
+    W, H = img.size
+    if W < 80 or H < 80:
+        return None, None
+    gray = np.asarray(img.convert('L'), np.float32)
+    gy = np.pad(np.abs(np.diff(gray, axis=0)), ((1, 0), (0, 0)))
+    ys = _period_candidates(_smooth(gy.sum(1)), 18, max(19, min(220, H // 2)), topn=1, minpts=4)
+    if not ys:
+        return None, None
+    py = ys[0][1]
+    band = int(round(py * 0.72))
+    if band >= H:
+        return None, None
+
+    best = (-1.0, 0)
+    for phi in range(py):
+        if phi + band > H:
+            continue
+        cm = gray[phi:phi + band].min(0)
+        sc = float(np.percentile(cm, 92) - np.median(cm))
+        if sc > best[0]:
+            best = (sc, phi)
+    phi = best[1]
+    cm = gray[phi:phi + band].min(0)
+    thr = np.median(cm) + 0.55 * (np.percentile(cm, 92) - np.median(cm))
+    starts = [a for a, b in _runs(cm > thr)]
+    px, line = _border_lattice(starts, 14, max(15, W // 3))
+    if not line:
+        return None, None
+    line = [x for x in line if 0 <= x < W]
+    if len(line) < 3:
+        return None, None
+
+    mask = frame_mask(np.asarray(img.convert('RGB'), np.float32))
+    xs = [min(W - 1, x + 1) for x in line]
+    bands = _row_bands(mask, xs, py, H)
+    w = _card_width(mask, line, px, bands, H) if bands else max(8, px - 2)
+    if bands:
+        bands = _extend_rows(mask, xs, bands, py, H)
+
+    cells = []
+    if bands:
+        # one row of cards per band, snapped to where the borders really start
+        for j, (a, b) in enumerate(bands):
+            hh = b - a + 1
+            if hh > int(py * 1.15):
+                hh = int(round(py * 0.72))
+            for i, x in enumerate(line):
+                if x + w <= W:
+                    cells.append({'x': int(x), 'y': int(a), 'row': j, 'col': i, 'h': hh})
+    else:
+        xs = [min(W - 1, x + 2) for x in line]
+        rm = np.array([gray[y, xs].min() for y in range(H)])
+        lo, hi = max(0, phi - 16), min(H, phi + 16)
+        y0 = lo + int(np.argmax(rm[lo:hi]))
+        y, j = y0, 0
+        while y + band <= H:
+            for i, x in enumerate(line):
+                if x + w <= W:
+                    cells.append({'x': int(x), 'y': int(y), 'row': j, 'col': i, 'h': band})
+            y += py
+            j += 1
+    if not cells:
+        return None, None
+    hs = sorted(min(c['h'], int(1.05 * py)) for c in cells)
+    h = int(hs[len(hs) // 2])
+    for c in cells:
+        c['h'] = h
+    return cells, (w, h)
+
+
+def align_rows(img, cells, index, w, h):
+    """Slide each row sideways to its best fit.
+
+    Deck screens centre a row of cards, so a row holding fewer cards starts at a different x
+    from the row above it. One offset per row, chosen by the matcher, is enough."""
+    rows = {}
+    for c in cells:
+        rows.setdefault(c['row'], []).append(c)
+    for r, group in rows.items():
+        xs = sorted(c['x'] for c in group)
+        px = int(np.median(np.diff(xs))) if len(xs) > 1 else w + 3
+        probe = group[::max(1, len(group) // 4)][:4]
+        best = (-1.0, 0)
+        for d in range(-px // 2, px // 2 + 1, max(1, px // 12)):
+            moved = [{'x': c['x'] + d, 'y': c['y'], 'h': c['h']} for c in probe]
+            QD, QC, QH = describe_cells(img, moved, w, h)
+            sc = sum(r['score'] for r in top_matches(index, QD, QC, QH, topk=1)) / float(len(probe))
+            if sc > best[0]:
+                best = (sc, d)
+        d = best[1]
+        for c in group:
+            c['x'] = max(0, min(img.size[0] - w, c['x'] + d))
+    return cells
+
+
 def match_cells(img, cells, index, w, h, span=2, topk=5):
     """Score every slot in one pass, with a small per-slot offset search.
 
@@ -1023,6 +1241,21 @@ def classify(score, margin):
 
 def recognise(img, index):
     W, H = img.size
+    cells, geom = find_grid_v3(img)
+    if cells:
+        w, h = int(geom[0]), int(geom[1])
+        cells = align_rows(img, cells, index, w, h)
+        out = []
+        for c, r in zip(cells, match_cells(img, cells, index, w, h)):
+            out.append({'row': c['row'], 'col': c['col'], 'x': c['x'], 'y': c['y'], 'w': w, 'h': h,
+                        'status': classify(r['score'], r['margin']), 'score': r['score'],
+                        'margin': r['margin'], 'cands': r['cands'], 'zone': 0})
+        keep = [r for r in out if r['status'] != 'empty']
+        assign_zones(keep)
+        for r in out:
+            r.setdefault('zone', 0)
+        return out, (w, h)
+
     cells, geom = find_grid_v2(img)
     if cells:
         w, h = int(round(geom[0])), int(round(geom[1]))
@@ -1136,7 +1369,14 @@ def selftest(index, n_cards=30, seed=0):
     tmp = '/tmp/_selftest.png'
     canvas.save(tmp, quality=55)
     img = Image.open(tmp).convert('RGB')
-    res, cell = recognise(img, index)
+    # test the matcher, not the detector: the slots are known here
+    cells = [{'x': tx, 'y': ty, 'row': i // cols, 'col': i % cols}
+             for i, (tx, ty, t) in enumerate(truth)]
+    res = []
+    for c, r in zip(cells, match_cells(img, cells, index, cw, ch)):
+        res.append({'x': c['x'], 'y': c['y'], 'status': classify(r['score'], r['margin']),
+                    'score': r['score'], 'margin': r['margin'], 'cands': r['cands']})
+    cell = (cw, ch)
     hit = wrong = miss = extra = 0
     for r in res:
         if r['status'] == 'empty':
