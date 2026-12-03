@@ -205,7 +205,7 @@ CACHE_DIR = ''
 # Bump this whenever the descriptors or the detector's geometry change: the on-disk index
 # cache is keyed on the face set and the cell size, so without a salt an app update could
 # keep loading a table built by the previous version and quietly score against it.
-INDEX_VERSION = 'v5'
+INDEX_VERSION = 'v6'
 
 
 def _cache_path(cache_dir, sources, cell_w, cell_h):
@@ -954,9 +954,19 @@ def top_matches(index, QD, QC, QH, topk=5):
     out = []
     for i in range(total.shape[0]):
         row = total[i]
-        order = np.argsort(-row)[:max(topk * 3, 15)]
-        cands = [{'pwd': str(index.pwd[j]), 'score': float(row[j]), 'lang': str(index.lang[j])}
-                 for j in order[:topk]]
+        order = np.argsort(-row)[:max(topk * 6, 40)]
+        # the same card can be in the index twice (Arabic face and English face), so
+        # candidates are one per password: the margin must be against a different card,
+        # not against the same card's other face
+        cands, seen = [], set()
+        for j in order:
+            pw = str(index.pwd[j])
+            if pw in seen:
+                continue
+            seen.add(pw)
+            cands.append({'pwd': pw, 'score': float(row[j]), 'lang': str(index.lang[j])})
+            if len(cands) >= topk:
+                break
         margin = cands[0]['score'] - cands[1]['score'] if len(cands) > 1 else 0.0
         out.append({'score': cands[0]['score'], 'margin': margin, 'cands': cands})
     return out
