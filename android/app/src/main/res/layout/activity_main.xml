@@ -65,13 +65,25 @@
         android:layout_weight="1"
         android:layout_marginTop="8dp">
 
-        <TextView
-            android:id="@+id/results"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:textColor="#C9D0EA"
-            android:textSize="13sp"
-            android:fontFamily="monospace" />
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/results"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textColor="#C9D0EA"
+                android:textSize="13sp"
+                android:fontFamily="monospace" />
+
+            <LinearLayout
+                android:id="@+id/alts"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </LinearLayout>
     </ScrollView>
 
     <TextView

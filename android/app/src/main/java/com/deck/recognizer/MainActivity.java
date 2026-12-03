@@ -30,6 +30,8 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -53,6 +55,10 @@ public class MainActivity extends AppCompatActivity {
     private File namesFile;
     private boolean pythonReady = false;
     private boolean packReady = false;
+    private LinearLayout altBox;
+    private JSONArray lastCards = new JSONArray();
+    private final Map<Integer, String> accepted = new HashMap<>();
+    private Map<String, String> cardNames;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -63,6 +69,7 @@ public class MainActivity extends AppCompatActivity {
         diag = findViewById(R.id.diag);
         results = findViewById(R.id.results);
         aiStatus = findViewById(R.id.ai);
+        altBox = findViewById(R.id.alts);
         spinner = findViewById(R.id.spinner);
         shareButton = findViewById(R.id.share);
         Button pick = findViewById(R.id.pick);
@@ -164,6 +171,10 @@ public class MainActivity extends AppCompatActivity {
                 throw new Exception(o.optString("error", "AI failed"));
             }
             lastYdkText = o.optString("ydk");
+            ui.post(() -> {
+                accepted.clear();
+                altBox.removeAllViews();
+            });
             JSONObject counts = o.optJSONObject("counts");
             int unresolved = o.optJSONArray("unresolved") == null ? 0 : o.optJSONArray("unresolved").length();
             String line = String.format("AI: أساسي %d، إكسترا %d، سايد %d",
@@ -344,11 +355,124 @@ public class MainActivity extends AppCompatActivity {
                 results.setText(sb.toString());
 
                 lastYdkText = o.optString("ydk");
+                lastCards = cards == null ? new JSONArray() : cards;
+                accepted.clear();
+                buildAlts();
                 shareButton.setEnabled(true);
             } catch (Exception e) {
                 status.setText("خطأ في القراءة: " + e);
             }
         });
+    }
+
+    private String nameOf(String pwd) {
+        if (cardNames == null) {
+            cardNames = new HashMap<>();
+            try (InputStream in = getAssets().open("names.json")) {
+                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[1 << 14];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    bo.write(buf, 0, n);
+                }
+                JSONObject all = new JSONObject(bo.toString("UTF-8"));
+                java.util.Iterator<String> it = all.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    JSONObject e = all.optJSONObject(k);
+                    if (e == null) {
+                        continue;
+                    }
+                    java.util.Iterator<String> ek = e.keys();
+                    if (ek.hasNext()) {
+                        cardNames.put(k, e.optString(ek.next()));
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        String n = cardNames.get(pwd);
+        return n == null || n.isEmpty() ? pwd : n + "  (" + pwd + ")";
+    }
+
+    /** The share file: confident cards, plus every uncertain slot the user accepted a suggestion for. */
+    private String buildYdk() {
+        StringBuilder main = new StringBuilder();
+        StringBuilder extra = new StringBuilder();
+        StringBuilder side = new StringBuilder();
+        for (int i = 0; i < lastCards.length(); i++) {
+            JSONObject c = lastCards.optJSONObject(i);
+            if (c == null) {
+                continue;
+            }
+            String pwd = null;
+            if (c.optString("status").equals("ok")) {
+                pwd = c.optString("pwd");
+            } else if (accepted.containsKey(i)) {
+                pwd = accepted.get(i);
+            }
+            if (pwd == null || pwd.isEmpty()) {
+                continue;
+            }
+            String zone = c.optString("zone");
+            (zone.equals("fusion") ? extra : (zone.equals("side") ? side : main)).append(pwd).append('\n');
+        }
+        return "#created by Deck\n#main\n" + main + "#extra\n" + extra + "!side\n" + side;
+    }
+
+    private void buildAlts() {
+        altBox.removeAllViews();
+        boolean any = false;
+        for (int i = 0; i < lastCards.length(); i++) {
+            final JSONObject c = lastCards.optJSONObject(i);
+            if (c == null || c.optString("status").equals("ok")) {
+                continue;
+            }
+            JSONArray cands = c.optJSONArray("cands");
+            if (cands == null || cands.length() == 0) {
+                continue;
+            }
+            if (!any) {
+                any = true;
+                TextView head = new TextView(this);
+                head.setText("\nبدائل للكروت الغامضة (اضغط على الصح عشان يدخل الديك)");
+                head.setTextColor(0xFFF5B300);
+                head.setTextSize(14);
+                altBox.addView(head);
+            }
+            final int idx = i;
+            TextView label = new TextView(this);
+            label.setText(String.format("صف %d، عمود %d", c.optInt("row") + 1, c.optInt("col") + 1));
+            label.setTextColor(0xFFE6E9F5);
+            label.setTextSize(13);
+            label.setPadding(0, 12, 0, 0);
+            altBox.addView(label);
+            final java.util.List<Button> buttons = new java.util.ArrayList<>();
+            for (int k = 0; k < cands.length(); k++) {
+                JSONObject cd = cands.optJSONObject(k);
+                final String pwd = cd.optString("pwd");
+                final String base = String.format("%s   %.2f", nameOf(pwd), cd.optDouble("score"));
+                final Button b = new Button(this);
+                b.setAllCaps(false);
+                b.setTextSize(13);
+                b.setText(base);
+                buttons.add(b);
+                b.setOnClickListener(v -> {
+                    if (pwd.equals(accepted.get(idx))) {
+                        accepted.remove(idx);
+                    } else {
+                        accepted.put(idx, pwd);
+                    }
+                    for (int j = 0; j < buttons.size(); j++) {
+                        String p2 = cands.optJSONObject(j).optString("pwd");
+                        String t = String.format("%s   %.2f", nameOf(p2), cands.optJSONObject(j).optDouble("score"));
+                        buttons.get(j).setText(p2.equals(accepted.get(idx)) ? "✔ " + t : t);
+                    }
+                    lastYdkText = buildYdk();
+                });
+                altBox.addView(b);
+            }
+        }
     }
 
     private void showError(String message) {

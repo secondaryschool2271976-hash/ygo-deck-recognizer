@@ -691,6 +691,7 @@ id activity_chooser_view_content
 id add
 id ai
 id alertTitle
+id alts
 id always
 id async
 id beginning

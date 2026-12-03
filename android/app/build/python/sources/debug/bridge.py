@@ -87,6 +87,7 @@ def run(image_path, cards_dir, cache_dir=''):
                 'x': int(r['x']), 'y': int(r['y']), 'w': int(r['w']), 'h': int(r['h']),
                 'margin': round(float(r.get('margin', 0.0)), 3),
                 'alts': [c['pwd'] for c in cands[1:3]],
+                'cands': [{'pwd': c['pwd'], 'score': round(float(c['score']), 3)} for c in cands[:3]],
             })
         return json.dumps(payload)
     except Exception as exc:  # the app shows this instead of crashing
