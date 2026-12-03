@@ -81,6 +81,28 @@ sets use the same 8-digit passwords and the deck file is identical either way.
 Low-confidence cells are never guessed into the deck silently: they are listed in the report
 by row/column so they can be fixed by hand. There is no fix-up UI.
 
+## Android app
+
+`android/` holds the phone app, also called Deck: pick a deck screenshot from the gallery, the
+matcher runs on the device, and the result can be shared as `deck.ydk`.
+
+- The Python matcher is packaged with Chaquopy, so `recognizer.py` stays the single source of
+  truth and the phone runs exactly the code validated on the desktop.
+- The card pack in `android/app/src/main/assets/cards/` is built by `tools/build_pack.py`
+  (733 English + 1390 Arabic faces, 4.9 MB). It is extracted to app storage on first run.
+- Launcher icons are generated from the artwork by `tools/make_icons.py`.
+
+Build:
+
+```
+cd android
+echo "sdk.dir=/path/to/android-sdk" > local.properties
+JAVA_HOME=/path/to/jdk17 ./gradlew assembleDebug
+```
+
+Needs JDK 17 and Android SDK 34. The build downloads numpy and Pillow for Android through
+Chaquopy, so the first build needs a network connection; the app itself does not.
+
 ## Limits
 
 - Card names at deck-screen scale are about 7 px tall; OCR is useless there, so matching is
